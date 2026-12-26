@@ -47,10 +47,10 @@ func TestPlaces(t *testing.T) {
 			[]string{"ci", "--yes", "--", "@/repo/web/job.sh"}, 1,
 			[]string{"it runs in @/repo instead of @/repo/web"}},
 		{"ci: a tool that is only on this machine",
-			map[string]string{"tools/node": "#!/bin/sh\necho hi\n", "job.sh": "#!/bin/sh\nnode\n"},
+			map[string]string{"tools/faketool": "#!/bin/sh\necho hi\n", "job.sh": "#!/bin/sh\nfaketool\n"},
 			side{env: []string{"PATH=@/tools:/usr/bin:/bin"}},
 			[]string{"ci", "--yes", "--", "./job.sh"}, 1,
-			[]string{"install `node` in an earlier step", "actions/setup-node"}},
+			[]string{"install `faketool` in an earlier step"}},
 		{"ssh: variable exported in .bashrc",
 			map[string]string{".bashrc": "case $- in *i*) ;; *) return;; esac\nexport REPORT_REGION=eu-west-1\n", "job.sh": "#!/bin/sh\nset -u\necho \"$REPORT_REGION\"\n"},
 			side{env: []string{"SHELL=/bin/bash", "REPORT_REGION=eu-west-1"}},
@@ -95,6 +95,14 @@ func TestPlaces(t *testing.T) {
 			}
 			t.Log("\n" + out)
 		})
+	}
+}
+
+// Checked without running anything, because CI machines often have Node already.
+func TestSuggestsSetupAction(t *testing.T) {
+	f := Factor{Kind: "env", Name: "PATH", Good: ptr("/x/bin"), Add: []string{"/x/bin"}}
+	if got := fix(f, "clean-ci", Context{}, "node"); !strings.Contains(got, "actions/setup-node") {
+		t.Error(got)
 	}
 }
 
