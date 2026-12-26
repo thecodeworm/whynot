@@ -3,6 +3,20 @@
 The most useful thing you can send is **a real failure whynot did not explain.**
 Open an issue with the smallest script that shows it.
 
+## Your first contribution
+
+1. Pick a [good first issue](https://github.com/thecodeworm/whynot/contribute).
+   Each one names the file to change and how to test it.
+2. Comment that you want it, so two people do not do the same work. You will be
+   assigned. If you go quiet for two weeks, someone else can take it.
+3. Stuck? Ask on the issue, or open a draft pull request. Half-done is fine.
+
+These issues are **only for people with no merged pull request here yet**, and
+a check on each pull request enforces that. Take one at a time. After your first,
+move on to [help wanted](https://github.com/thecodeworm/whynot/labels/help%20wanted).
+
+Using AI is fine. You must have run the tests and be able to explain the change.
+
 ## Changing the code
 
 ```
@@ -33,3 +47,12 @@ says so, or labels it a clue.
 
 Update `CHANGELOG.md`, then push a tag such as `v0.2.0`. GitHub Actions tests,
 builds, signs and publishes it.
+
+## For maintainers
+
+- Label an issue `good first issue` only if it names the file, shows how to see
+  the problem, and needs no design decision.
+- To let someone else take one, add `newcomer-exception` to the pull request.
+- Credit people by name in `CHANGELOG.md`.
+
+Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).

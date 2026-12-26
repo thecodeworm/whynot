@@ -1,0 +1,61 @@
+# Keeps "good first issue" issues for people making their first contribution.
+#
+# This runs with permission to comment, on pull requests from anyone. It must
+# only read facts about the pull request. Never check out or run its code here.
+name: newcomers
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, synchronize, labeled, unlabeled]
+permissions: {}
+concurrency:
+  group: newcomers-${{ github.event.pull_request.number }}
+jobs:
+  good-first-issue:
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: read
+      pull-requests: write # leave one comment
+    steps:
+      - name: Starter issues are for first contributions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2016
+          query='query($owner: String!, $name: String!, $pr: Int!) {
+            repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+              labels(first: 50) { nodes { name } }
+              closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } labels(first: 50) { nodes { name } } } }
+            } } }'
+          facts=$(gh api graphql -f query="$query" -f owner="${GH_REPO%/*}" -f name="${GH_REPO#*/}" -F pr="$PR")
+          if jq -e '[.data.repository.pullRequest.labels.nodes[].name] | index("newcomer-exception")' <<< "$facts" > /dev/null; then
+            echo "A maintainer allowed this one."
+            exit 0
+          fi
+          starters=$(jq -r --arg repo "$GH_REPO" '[.data.repository.pullRequest.closingIssuesReferences.nodes[]
+            | select(.repository.nameWithOwner == $repo)
+            | select([.labels.nodes[].name] | index("good first issue"))
+            | "#\(.number)"] | join(", ")' <<< "$facts")
+          if [ -z "$starters" ]; then
+            echo "Not for a starter issue."
+            exit 0
+          fi
+          merged=$(gh api -X GET search/issues -f q="repo:$GH_REPO is:pr is:merged author:$AUTHOR" --jq .total_count)
+          if [ "$merged" = 0 ]; then
+            echo "First contribution. Welcome!"
+            exit 0
+          fi
+          marker='<!-- newcomers-guard -->'
+          if ! gh api --paginate "repos/$GH_REPO/issues/$PR/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body' | grep -qF -- "$marker"; then
+            gh api "repos/$GH_REPO/issues/$PR/comments" -f body="$marker
+          Thanks for coming back! $starters is saved for someone's first contribution, and you already have one merged here.
+
+          Please pick something from [help wanted](https://github.com/$GH_REPO/labels/help%20wanted) instead. If nobody has taken this one for a while, ask on the issue and a maintainer can make an exception." > /dev/null
+          fi
+          echo "::error::$starters is saved for first-time contributors."
+          exit 1
