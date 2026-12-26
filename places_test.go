@@ -20,12 +20,12 @@ func TestPlaces(t *testing.T) {
 	}{
 		{"cron: nvm folder from .bashrc is not in PATH, exit 127",
 			map[string]string{
-				".nvm/versions/node/v24.1.0/bin/node": "#!/bin/sh\necho v24\n",
-				".bashrc":                             "# nvm\nexport NVM_DIR=\"$HOME/.nvm\"\n. \"$NVM_DIR/nvm.sh\"\n",
-				"job.sh":                              "#!/bin/sh\nnode\n"},
+				".nvm/versions/node/v24.1.0/bin/faketool": "#!/bin/sh\necho hi\n",
+				".bashrc": "# nvm\nexport NVM_DIR=\"$HOME/.nvm\"\n. \"$NVM_DIR/nvm.sh\"\n",
+				"job.sh":  "#!/bin/sh\nfaketool\n"},
 			side{env: []string{"PATH=/usr/bin:/bin:@/.nvm/versions/node/v24.1.0/bin"}},
 			[]string{"cron", "--yes", "--", "./job.sh"}, 1,
-			[]string{"so `node` is not found", "(exit 127)", "PATH comes from ~/.bashrc line 2", "one version from nvm", "PATH=/usr/bin:/bin:@/.nvm"}},
+			[]string{"so `faketool` is not found", "(exit 127)", "PATH comes from ~/.bashrc line 2", "one version from nvm", "PATH=/usr/bin:/bin:@/.nvm"}},
 		{"cron: script reads a file next to it",
 			map[string]string{"proj/job.sh": "#!/bin/sh\ncat config.txt\n", "proj/config.txt": "x"},
 			side{cwd: "proj"},
