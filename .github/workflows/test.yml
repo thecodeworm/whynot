@@ -38,9 +38,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Apple Silicon runs after merge and weekly, outside the PR queue.
+        # GitHub is often short on Apple Silicon Macs, and a job that never gets
+        # one fails. So they run weekly and before a release, not on every change.
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm","macos-15-intel"]'
-          || github.event_name == 'push' && '["macos-26"]'
+          || github.event_name == 'push' && '["ubuntu-latest"]'
           || '["ubuntu-latest","ubuntu-24.04-arm","macos-15-intel","macos-26"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
