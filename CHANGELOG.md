@@ -3,11 +3,15 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0,
 a minor version may change how commands behave.
 
-## Unreleased
+## 0.5.1 - 2026-12-26
 
 ### Changed
 - When an option is wrong, whynot now names it the way the help writes it and
-  points to that command's help. Thanks to Haseem Ajaz (@haseemajaz).
+  points to that command's help. Thanks to Haseem Ajaz (@haseemajaz), in #27.
+
+### Thanks
+- To whynot's first two outside contributors: @hudakjakub, whose fix for the fish
+  shell came out in 0.4.0, and @haseemajaz, whose change is in this release.
 
 ## 0.5.0 - 2026-12-26
 
