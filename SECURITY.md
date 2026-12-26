@@ -10,5 +10,7 @@ run something without asking.
 Known limits:
 
 - Secrets are recognized by pattern, so whynot can miss some.
+- The command itself is saved as typed. whynot warns when it looks like it holds
+  a secret.
 - `whynot explain` runs the command inside a recording. Only use recordings you
   trust, just as you would with a script.

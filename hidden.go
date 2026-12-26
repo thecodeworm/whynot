@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -43,14 +42,11 @@ func checkScript(c Context) (path string, odd []string) {
 			p = filepath.Join(c.Cwd, p)
 		}
 	}
-	f, err := os.Open(p)
+	f, err := openRegular(p)
 	if err != nil {
 		return "", nil
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
-		return "", nil
-	}
 	b, err := io.ReadAll(io.LimitReader(f, 1<<20))
 	if err != nil || bytes.IndexByte(b, 0) >= 0 {
 		return "", nil

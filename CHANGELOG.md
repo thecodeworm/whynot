@@ -5,6 +5,34 @@ a minor version may change how commands behave.
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-26
+
+### Security
+- Secrets in a command's error messages are hidden before they are saved or shown.
+- More secrets are recognized: more kinds of tokens and webhook links, names such
+  as `MYSQL_PWD` and `DOCKER_AUTH_CONFIG`, and variables that hold a copy of
+  another secret.
+- `whynot record` warns when the command itself looks like it holds a secret.
+- Before running anything, `whynot explain` shows the whole command. A long one
+  used to be cut off. It also shows when the two recordings hold different
+  commands, or come from another machine.
+- A recording can no longer send control characters to your terminal.
+
+### Added
+- A clue for files and folders that this account may not use, such as a log file
+  that belongs to root because the script once ran with sudo.
+
+### Fixed
+- `whynot record` made the command ignore broken pipes, and undid `nohup`. It now
+  leaves signals exactly as they were. This started in 0.3.0.
+- `whynot record` passes on Ctrl-C and Ctrl-\ when there is no terminal, as when a
+  CI job is cancelled, and also USR1 and USR2.
+- `whynot record` still runs the command when the current folder was deleted.
+- whynot no longer waits forever for a named pipe, or for a startup file that hangs.
+- Recordings are found when the folder they are in has a `[` in its name.
+- `--max-runs` and `--timeout` refuse numbers below 1.
+- The suggested line for systemd is right for values with a `%`.
+
 ## 0.4.0 - 2026-12-26
 
 ### Added

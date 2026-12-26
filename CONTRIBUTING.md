@@ -47,6 +47,8 @@ says so, or labels it a clue.
 | `options.go` | options that differ between machines |
 | `hidden.go` | characters in a script that look normal but are not |
 | `percent.go` | what cron does with a `%` |
+| `secrets.go` | finding and hiding secrets |
+| `permission.go` | files that this account may not use |
 | `summary.go` | the report the GitHub Action writes |
 | `action.yml`, `action/` | the GitHub Action. Test it with `action/test.sh /path/to/whynot` |
 

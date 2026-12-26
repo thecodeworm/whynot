@@ -16,9 +16,9 @@ inputs:
     description: Folder to run the command in.
     required: false
   version:
-    description: The whynot release that writes the report, such as v0.4.0.
+    description: The whynot release that writes the report, such as v0.5.0.
     required: false
-    default: v0.4.0
+    default: v0.5.0
   whynot-path:
     description: Use this whynot program instead of downloading one. For testing, or runners that cannot reach GitHub.
     required: false

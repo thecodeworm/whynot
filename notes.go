@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -47,10 +47,12 @@ var startupFiles = []string{".bashrc", ".zshrc", ".bash_profile", ".bash_login",
 // place, never the text, which could hold a secret.
 func setIn(home string, match func(line string) bool) string {
 	for _, f := range startupFiles {
-		b, err := os.ReadFile(filepath.Join(home, f))
+		r, err := openRegular(filepath.Join(home, f))
 		if err != nil {
 			continue
 		}
+		b, _ := io.ReadAll(r)
+		r.Close()
 		for i, line := range strings.Split(string(b), "\n") {
 			if line = strings.TrimSpace(line); !strings.HasPrefix(line, "#") && match(line) {
 				return fmt.Sprintf("~/%s line %d", f, i+1)
@@ -144,7 +146,7 @@ func noShebang(c Context) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	f, err := os.Open(p)
+	f, err := openRegular(p)
 	if err != nil {
 		return "", false
 	}

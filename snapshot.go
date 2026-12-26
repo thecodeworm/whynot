@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -75,11 +74,16 @@ func (c Context) command() string {
 // Variables the shell updates by itself, so they are never a useful answer.
 var noisyVars = map[string]bool{"_": true, "SHLVL": true, "PWD": true, "OLDPWD": true}
 
+// plainName says if a variable name is safe to print, wherever it came from.
+func plainName(k string) bool {
+	return k != "" && clean(k, len(k)) == k && !strings.Contains(k, "=")
+}
+
 func currentEnv() map[string]string {
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || k == "" || noisyVars[k] || strings.HasPrefix(k, "WHYNOT_") {
+		if !ok || !plainName(k) || noisyVars[k] || strings.HasPrefix(k, "WHYNOT_") {
 			continue
 		}
 		env[k] = v
@@ -112,7 +116,10 @@ func probeLimits() (umask int, nofile uint64) {
 func capture(argv []string, script string) (Snapshot, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("cannot read the current folder: %w", err)
+		// The folder can be deleted while a shell is still in it.
+		if cwd = os.Getenv("PWD"); !filepath.IsAbs(cwd) {
+			return Snapshot{}, fmt.Errorf("cannot read the current folder: %w", err)
+		}
 	}
 	env := currentEnv()
 	umask, nofile := probeLimits()
@@ -232,31 +239,6 @@ func (c Context) zone() string {
 	return c.Zone
 }
 
-// ---- secrets ----
-
-var secretName = regexp.MustCompile(`(?i)(secret|token|passw|passphrase|credential|cookie|api_?key|access_?key|private|(^|_)(key|auth|pat|dsn|pass)$)`)
-var secretValue = regexp.MustCompile(`(://[^/\s@]*:[^/\s@]+@|\bgh[pousr]_\w{16,}|github_pat_\w+|\bsk-[\w-]{16,}|\bAKIA[0-9A-Z]{12,}|\bxox[abprs]-|\beyJ[\w-]+\.[\w-]+\.|-----BEGIN |\bAIza[\w-]{20,}|\bglpat-[\w-]+)`)
-
-func isSecret(name, value string) bool {
-	return secretName.MatchString(name) || secretValue.MatchString(value)
-}
-
-// redact removes secret-looking values, and any copy of them in the saved error text.
-func (s *Snapshot) redact() {
-	s.Redacted = nil
-	s.Context = s.Context.clone()
-	for k, v := range s.Context.Env {
-		if isSecret(k, v) {
-			s.Redacted = append(s.Redacted, k)
-			delete(s.Context.Env, k)
-			if len(v) >= 4 {
-				s.Stderr = strings.ReplaceAll(s.Stderr, v, "[hidden]")
-			}
-		}
-	}
-	sort.Strings(s.Redacted)
-}
-
 // ---- storage ----
 
 func storeDir() (string, error) {
@@ -318,6 +300,16 @@ func loadFile(path string) (Snapshot, error) {
 	if s.Context.Env == nil {
 		s.Context.Env = map[string]string{}
 	}
+	for k := range s.Context.Env {
+		if !plainName(k) {
+			return s, fmt.Errorf("%s has a variable with a strange name, so whynot does not trust it", path)
+		}
+	}
+	for _, k := range s.Redacted {
+		if !plainName(k) {
+			return s, fmt.Errorf("%s has a variable with a strange name, so whynot does not trust it", path)
+		}
+	}
 	return s, nil
 }
 
@@ -337,15 +329,37 @@ func load(ref string) (Snapshot, error) {
 	return s, nil
 }
 
+// recordings lists the files in the store. Glob would misread a folder with
+// a name like "a[b".
+func recordings(dir string) []string {
+	entries, _ := os.ReadDir(dir)
+	var out []string
+	for _, e := range entries {
+		if e.Type().IsRegular() && filepath.Ext(e.Name()) == ".json" {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
+}
+
+// openRegular opens a normal file. Opening a named pipe would wait forever.
+func openRegular(path string) (*os.File, error) {
+	if st, err := os.Stat(path); err != nil {
+		return nil, err
+	} else if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a normal file", path)
+	}
+	return os.Open(path)
+}
+
 // loadAll returns stored recordings, newest first.
 func loadAll() ([]Snapshot, error) {
 	d, err := storeDir()
 	if err != nil {
 		return nil, err
 	}
-	files, _ := filepath.Glob(filepath.Join(d, "*.json"))
 	var all []Snapshot
-	for _, f := range files {
+	for _, f := range recordings(d) {
 		if s, err := loadFile(f); err == nil {
 			all = append(all, s)
 		}

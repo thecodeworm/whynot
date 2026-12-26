@@ -63,7 +63,7 @@ func (f Factor) show(v *string) string {
 	if v == nil {
 		return "not set"
 	}
-	if f.Kind == "env" && (*v == hiddenValue || isSecret(f.Name, *v)) {
+	if f.Kind == "env" && (f.Hidden || *v == hiddenValue || isSecret(f.Name, *v)) {
 		return "set (hidden)"
 	}
 	if *v == "" {
@@ -174,11 +174,12 @@ func (p printer) cause(f Factor, lost string, place string, script bool) string 
 		if script {
 			what = "the script has no #! line, so it"
 		}
-		return fmt.Sprintf("%s runs with %s where it fails, but %s where it works", what, *f.Bad, *f.Good)
+		return fmt.Sprintf("%s runs with %s where it fails, but %s where it works", what, f.show(f.Bad), f.show(f.Good))
 	case f.Name == "PATH" && f.Kind == "env" && len(f.Add) > 0:
-		s := "PATH is missing " + strings.Join(f.Add, " and ")
+		dirs := clean(strings.Join(f.Add, " and "), 2000)
+		s := "PATH is missing " + dirs
 		if f.Front {
-			s = "PATH needs " + strings.Join(f.Add, " and ") + " first, so a different version of a program gets used"
+			s = "PATH needs " + dirs + " first, so a different version of a program gets used"
 		} else if lost != "" {
 			s += fmt.Sprintf(", so `%s` is not found", lost)
 		}
@@ -206,7 +207,7 @@ func (p printer) cause(f Factor, lost string, place string, script bool) string 
 func fix(f Factor, place string, fixed Context, lost string) string {
 	if f.Name == "SHELL" && f.Good != nil {
 		if path, ok := noShebang(fixed); ok {
-			return fmt.Sprintf("make this the first line of %s:\n       #!%s", clean(path, 300), *f.Good)
+			return fmt.Sprintf("make this the first line of %s:\n       #!%s", clean(path, 300), clean(*f.Good, 300))
 		}
 	}
 	value := ""
@@ -216,7 +217,7 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 	if f.Name == "PATH" && f.Kind == "env" {
 		value = fixed.Env["PATH"]
 	}
-	secret := f.Kind == "env" && isSecret(f.Name, value)
+	secret := f.Kind == "env" && (f.Hidden || value == hiddenValue || isSecret(f.Name, value))
 	switch f.Kind {
 	case "env":
 		if f.Good == nil {
@@ -249,7 +250,7 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 			if len(f.Add) > 0 && f.Name == "PATH" {
 				var l []string
 				for _, d := range f.Add {
-					l = append(l, fmt.Sprintf(`echo %s >> "$GITHUB_PATH"`, shellQuote(d)))
+					l = append(l, fmt.Sprintf(`echo %s >> "$GITHUB_PATH"`, shellQuote(clean(d, 2000))))
 				}
 				return "add a step before this one:\n       " + strings.Join(l, "\n       ")
 			}
@@ -258,14 +259,15 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 			}
 			return fmt.Sprintf("add it to the step's env:\n       %s: %q", f.Name, value)
 		case "systemd":
-			return fmt.Sprintf("add to [Service]:\n       Environment=%q", f.Name+"="+value)
+			// systemd reads a single % as the start of a specifier.
+			return fmt.Sprintf("add to [Service]:\n       Environment=%q", strings.ReplaceAll(f.Name+"="+value, "%", "%%"))
 		}
 		if secret {
 			return "export " + f.Name + "=<your value>"
 		}
 		return "export " + f.Name + "=" + shellQuote(value)
 	case "cwd":
-		s := "cd " + shellQuote(value) + " && ...   (before the command)"
+		s := "cd " + shellQuote(clean(value, 2000)) + " && ...   (before the command)"
 		if p, err := resolve(fixed); err == nil && fixed.Script == "" && filepath.Dir(p) == value {
 			s += "\n       or, at the top of a shell script:  cd \"$(dirname \"$0\")\""
 		}
@@ -371,6 +373,9 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 	c := errorClue(output)
 	if c == "" {
 		c = missingClue(r.Failure.Output, r.Cwd)
+	}
+	if c == "" {
+		c = permissionClue(r.Failure.Output, r.Cwd)
 	}
 	if c == "" && r.Status != "good-fails" {
 		c = clue(output)

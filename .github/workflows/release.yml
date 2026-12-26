@@ -6,6 +6,9 @@ on:
     tags: ["v*.*.*"]
 permissions:
   contents: read
+concurrency: # never two releases at once, and never stop one halfway
+  group: release
+  cancel-in-progress: false
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -13,7 +16,7 @@ jobs:
     permissions:
       contents: write # create the release
       id-token: write # sign where the files came from
-      attestations: write
+      attestations: write # save that signature
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,6 +26,10 @@ jobs:
         with:
           go-version: stable
           cache: false # a release should not trust a shared cache
+      - name: The tag must be on main, and be the version the action downloads
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          grep -qxF "    default: $GITHUB_REF_NAME" action.yml
       - run: go test -count=1 ./...
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:

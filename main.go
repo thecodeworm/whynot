@@ -253,6 +253,9 @@ func cmdRecord(args []string) int {
 	}
 	record(&s)
 	code := s.ExitCode
+	if c := s.Context.command(); hideSecrets(c, s.Context.Env) != c {
+		fmt.Fprintln(os.Stderr, "whynot: careful, the command itself looks like it holds a secret, and it is saved as typed")
+	}
 	s.redact()
 	path, err := s.save(*out)
 	if err != nil {
@@ -357,6 +360,9 @@ func cmdExplain(args []string) int {
 }
 
 func investigate(good, bad Snapshot, x explainFlags) int {
+	if x.maxRuns < 1 || x.timeout < 0 {
+		return fail("--max-runs and --timeout must be more than 0")
+	}
 	host, _ := os.Hostname()
 	now := currentEnv()
 	p := newPrinter(os.Stdout)
@@ -373,14 +379,23 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 	if good.Host != host && bad.Host != host {
 		return fail("both recordings are from other machines, so this one cannot test them.\nRun explain on one of those machines, or use --list to see the differences")
 	}
-	if x.timeout <= 0 {
+	if x.timeout == 0 {
 		x.timeout = max(10*time.Second, 3*time.Duration(max(good.DurationMS, bad.DurationMS))*time.Millisecond)
 	}
 	if !x.yes {
 		if !term.IsTerminal(0) {
 			return fail("explain runs your command many times. Add --yes if that is safe, or --list to only compare")
 		}
-		fmt.Fprintf(os.Stderr, "This will run your command many times (often 10 to 40):\n\n  %s\n\nIs that safe? [y/N] ", clean(good.Context.command(), 300))
+		// Show all of it. A recording can come from someone else, and the end of
+		// a long command matters as much as the start.
+		fmt.Fprintf(os.Stderr, "This will run your command many times (often 10 to 40):\n\n  %s\n\n", clean(good.Context.command(), 1<<20))
+		if c := bad.Context.command(); c != good.Context.command() {
+			fmt.Fprintf(os.Stderr, "and, from the failing recording:\n\n  %s\n\n", clean(c, 1<<20))
+		}
+		if good.Host != host || bad.Host != host {
+			fmt.Fprint(os.Stderr, "One recording is from another machine. Only go on if you trust it.\n\n")
+		}
+		fmt.Fprint(os.Stderr, "Is that safe? [y/N] ")
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
 			fmt.Fprintln(os.Stderr, "Nothing was run.")
@@ -436,7 +451,7 @@ func cmdList(args []string) int {
 		if s.ExitCode != 0 {
 			word = "FAIL"
 		}
-		fmt.Printf("%s  %s  %-8s  %s\n", s.ID, word, s.Place, clean(s.Context.command(), 80))
+		fmt.Printf("%s  %s  %-8s  %s\n", clean(s.ID, 40), word, clean(s.Place, 20), clean(s.Context.command(), 80))
 	}
 	return 0
 }
@@ -446,9 +461,8 @@ func cmdClean() int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	files, _ := filepath.Glob(filepath.Join(d, "*.json"))
 	n := 0
-	for _, f := range files {
+	for _, f := range recordings(d) {
 		// Only delete files that really are recordings.
 		if _, err := loadFile(f); err == nil && os.Remove(f) == nil {
 			n++

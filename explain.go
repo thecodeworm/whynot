@@ -14,13 +14,14 @@ import (
 
 // Factor is one difference that whynot can switch on or off.
 type Factor struct {
-	Kind  string // env, cwd, umask, nofile, tty, command
-	Name  string
-	Good  *string // nil means not set
-	Bad   *string
-	Add   []string // for PATH: only these folders are needed
-	Front bool     // for PATH: they must come first
-	apply func(*Context)
+	Hidden bool   // its value is a secret, whatever it looks like
+	Kind   string // env, cwd, umask, nofile, tty, command
+	Name   string
+	Good   *string // nil means not set
+	Bad    *string
+	Add    []string // for PATH: only these folders are needed
+	Front  bool     // for PATH: they must come first
+	apply  func(*Context)
 }
 
 // Report is what an explanation found.
@@ -171,7 +172,8 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 				continue
 			}
 		}
-		factors = append(factors, Factor{Kind: "env", Name: k, Good: gv, Bad: bv, apply: func(c *Context) {
+		hidden := has(good.Redacted, k) || has(bad.Redacted, k)
+		factors = append(factors, Factor{Kind: "env", Name: k, Good: gv, Bad: bv, Hidden: hidden, apply: func(c *Context) {
 			if gv == nil {
 				delete(c.Env, k)
 			} else {
@@ -305,6 +307,7 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 	end := func(status, detail string) Report {
 		rep.Runs = e.runs
 		rep.Status, rep.Detail = status, detail
+		rep.Failure.Output = hideSecrets(hideSecrets(rep.Failure.Output, g.Env), b.Env)
 		if e.stopped != "" {
 			rep.Status = e.stopped
 		}

@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 func (c Context) hasCommand() bool { return len(c.Argv) > 0 || c.Script != "" }
@@ -72,7 +74,10 @@ func sshContext(c Context) Context {
 	}
 	n := bare(c, shell, path)
 	// Some shells do read a file here (zsh reads .zshenv), so ask the shell.
-	cmd := exec.Command(shell, "-c", "/usr/bin/env -0")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, shell, "-c", "/usr/bin/env -0")
+	cmd.WaitDelay = time.Second // a startup file can leave something running
 	cmd.Dir = n.Cwd
 	for k, v := range n.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)

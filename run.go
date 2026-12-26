@@ -22,6 +22,7 @@ import (
 type tail struct {
 	mu  sync.Mutex
 	buf []byte
+	cut bool
 }
 
 // Some programs print pages of help after an error.
@@ -33,6 +34,7 @@ func (t *tail) Write(p []byte) (int, error) {
 	t.buf = append(t.buf, p...)
 	if len(t.buf) > tailSize {
 		t.buf = append([]byte(nil), t.buf[len(t.buf)-tailSize:]...)
+		t.cut = true
 	}
 	return len(p), nil
 }
@@ -40,7 +42,11 @@ func (t *tail) Write(p []byte) (int, error) {
 func (t *tail) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return string(bytes.ToValidUTF8(t.buf, []byte("?")))
+	b := t.buf
+	if t.cut { // the first line is half a line, which could be half a secret
+		_, b, _ = bytes.Cut(b, []byte("\n"))
+	}
+	return string(bytes.ToValidUTF8(b, []byte("?")))
 }
 
 func executable(p string) bool {
@@ -86,6 +92,9 @@ func (c Context) argv() []string {
 }
 
 func resolve(c Context) (string, error) {
+	if !c.hasCommand() {
+		return "", errors.New("there is no command")
+	}
 	return lookPath(c.argv()[0], c.Env["PATH"], c.Cwd)
 }
 
@@ -140,11 +149,15 @@ func startCmd(c Context, build func(path string, args []string) *exec.Cmd, path 
 // tee does the copying, so a program the command leaves running can go on
 // writing after whynot has exited.
 func copyErr(errTail *tail) (*os.File, func(), error) {
-	path, err := exec.LookPath("tee")
-	if err != nil {
-		if path, err = exec.LookPath("/usr/bin/tee"); err != nil {
-			return nil, nil, err
+	path := ""
+	for _, p := range []string{"/usr/bin/tee", "/bin/tee", "tee"} {
+		if found, err := exec.LookPath(p); err == nil {
+			path = found
+			break
 		}
+	}
+	if path == "" {
+		return nil, nil, errors.New("there is no tee")
 	}
 	in, w, err := os.Pipe()
 	if err != nil {
@@ -157,14 +170,12 @@ func copyErr(errTail *tail) (*os.File, func(), error) {
 		return nil, nil, err
 	}
 	defer copied.Close()
-	tee := exec.Command(path, "-i", "/dev/fd/3")
+	// tee has to outlive the closing of whynot's end, so it must ignore SIGPIPE.
+	// A shell sets that for tee alone. Doing it here would leak into the command.
+	tee := exec.Command("/bin/sh", "-c", `trap "" PIPE; exec "$0" -i /dev/fd/3`, path)
 	tee.Stdin, tee.Stdout, tee.ExtraFiles = in, os.Stderr, []*os.File{copied}
 	tee.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // Ctrl-C must not stop it
-	// tee has to outlive the closing of whynot's end, so it must ignore SIGPIPE.
-	signal.Ignore(syscall.SIGPIPE)
-	err = tee.Start()
-	signal.Reset(syscall.SIGPIPE)
-	if err != nil {
+	if err := tee.Start(); err != nil {
 		w.Close()
 		r.Close()
 		return nil, nil, err
@@ -208,8 +219,19 @@ func record(s *Snapshot) {
 		return cmd
 	}
 	sig := make(chan os.Signal, 4)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGUSR1, syscall.SIGUSR2} {
+		if !signal.Ignored(s) { // nohup makes the command ignore a signal too, so keep that
+			signal.Notify(sig, s)
+		}
+	}
 	defer signal.Stop(sig)
+	// In a terminal, Ctrl-C and Ctrl-\ already reach the command. Without one,
+	// as when a CI job is cancelled, only whynot gets the signal.
+	keyboard := false
+	if tty, err := os.Open("/dev/tty"); err == nil {
+		keyboard = true
+		tty.Close()
+	}
 	cmd, err := startCmd(s.Context, build, path)
 	if err != nil {
 		finish()
@@ -222,7 +244,7 @@ func record(s *Snapshot) {
 		for {
 			select {
 			case x := <-sig:
-				if x != syscall.SIGINT { // Ctrl-C already reaches the child
+				if !keyboard || (x != syscall.SIGINT && x != syscall.SIGQUIT) {
 					_ = cmd.Process.Signal(x)
 				}
 			case <-done:

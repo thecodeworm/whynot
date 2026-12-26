@@ -20,8 +20,8 @@ One case: `go test -run 'TestPlaces/cron' -v .`
 
 - **Never guess.** A cause is only a cause if switching it alone made the
   command pass. Anything else is labeled a clue, or is "Not explained".
-- **Never save or print a secret.** Values go through `isSecret` and `redact`
-  before they are stored or shown. Name the file and line, never the text.
+- **Never save or print a secret.** Values go through `isSecret` and `redact`,
+  and output through `hideSecrets`, before they are stored or shown. Name the file and line, never the text.
 - **Never run the user's command without asking.** Only `--yes` skips the
   question. `--list`, `diff` and `env` run nothing.
 - **`record` must not change what it records.** Same output, same exit code,

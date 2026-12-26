@@ -70,7 +70,7 @@ func list(s []string) []string {
 
 func (f Factor) json() jsonDifference {
 	value := func(v *string) *string {
-		if v == nil || f.Kind != "env" || (*v != hiddenValue && !isSecret(f.Name, *v)) {
+		if v == nil || f.Kind != "env" || (!f.Hidden && *v != hiddenValue && !isSecret(f.Name, *v)) {
 			return v
 		}
 		return ptr("(hidden)")

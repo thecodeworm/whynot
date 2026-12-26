@@ -37,7 +37,8 @@ chmod +x whynot && sudo mv whynot /usr/local/bin/
 It is one file and needs nothing else. No `sudo`? Move it to any folder in your
 PATH, such as `~/.local/bin`. To check a download, compare
 `shasum -a 256 whynot` with `checksums.txt` on the
-[releases page](https://github.com/thecodeworm/whynot/releases).
+[releases page](https://github.com/thecodeworm/whynot/releases). To also prove
+that this repository built it: `gh attestation verify whynot -R thecodeworm/whynot`.
 
 Tab completion: `source <(whynot completion zsh)`, or `bash`, or
 `whynot completion fish | source`.
@@ -168,7 +169,8 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
 - **Find causes outside that list,** such as a missing file, the network, or
   different program versions on two machines. It says "Not explained" instead
   of guessing. When the error itself says enough, it adds a clue, labeled as not
-  proven: missing folders and broken links, sudo passwords, options that differ
+  proven: missing folders and broken links, sudo passwords, files that
+  belong to someone else, options that differ
   between Mac and Linux, and hidden characters or Windows line endings in a script.
 - **Fully compare two machines.** You can copy a recording over from CI
   (`record -o run.json`) and run `whynot explain good.json bad.json`, but
@@ -177,6 +179,8 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   are installed. Hosted runners have many more.
 - **Replay piped input.** If you ran `cat data | whynot record -- ...`, the test
   runs get no input.
+- **Keep the exact order of errors and output** when `record` sends both to one
+  file. Nothing is lost, but a line can land slightly early or late.
 - **Run on Windows.**
 
 ## In scripts
@@ -195,8 +199,8 @@ Add `--yes` to skip the question and `--json` for output a program can read.
 ## Secrets
 
 Values that look like passwords, tokens or keys are never saved or printed.
-This works by pattern, so it can miss some. The command itself is saved as you
-typed it. Check a recording before you share it, and only run `explain` on
+That goes for variables, and for error messages. It works by pattern, so it can
+miss some. The command itself is saved as you typed it. Check a recording before you share it, and only run `explain` on
 recordings you trust, because it runs the command inside them.
 
 Recordings stay in `~/.whynot`, readable only by you. `whynot clean` deletes

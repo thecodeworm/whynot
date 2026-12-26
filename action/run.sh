@@ -19,6 +19,10 @@ case $setup in
   '' | /*) ;;
   *) setup=${GITHUB_WORKSPACE:-$PWD}/$setup ;;
 esac
+case $workdir in
+  '' | /*) ;;
+  *) workdir=./$workdir ;; # so that "-" is a folder, and CDPATH does not count
+esac
 if [ -n "$workdir" ] && ! cd "$workdir"; then
   echo "::error::whynot: cannot go to the working-directory."
   exit 1
