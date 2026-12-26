@@ -401,6 +401,7 @@ func narrowPath(e *experiment, bad Context, causes []Factor, i int) Factor {
 }
 
 var notFound = []*regexp.Regexp{
+	regexp.MustCompile(`fish: Unknown command: ([\w.+-]+)`),
 	regexp.MustCompile(`command not found: ([\w.+-]+)`),
 	regexp.MustCompile(`([\w.+-]+): (?:command )?not found`),
 	regexp.MustCompile(`env: ['"‘]?([\w.+-]+)['"’]?: No such file`),
