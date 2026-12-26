@@ -1,10 +1,8 @@
 # Keeps "good first issue" issues for people making their first contribution.
-#
-# This runs with permission to comment, on pull requests from anyone. It must
-# only read facts about the pull request. Never check out or run its code here.
+# It can only read, so it explains itself on the check instead of commenting.
 name: newcomers
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, synchronize, labeled, unlabeled]
 permissions: {}
 concurrency:
@@ -16,7 +14,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       issues: read
-      pull-requests: write # leave one comment
+      pull-requests: read
     steps:
       - name: Starter issues are for first contributions
         env:
@@ -50,12 +48,10 @@ jobs:
             echo "First contribution. Welcome!"
             exit 0
           fi
-          marker='<!-- newcomers-guard -->'
-          if ! gh api --paginate "repos/$GH_REPO/issues/$PR/comments" --jq '.[] | select(.user.login == "github-actions[bot]") | .body' | grep -qF -- "$marker"; then
-            gh api "repos/$GH_REPO/issues/$PR/comments" -f body="$marker
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
           Thanks for coming back! $starters is saved for someone's first contribution, and you already have one merged here.
 
-          Please pick something from [help wanted](https://github.com/$GH_REPO/labels/help%20wanted) instead. If nobody has taken this one for a while, ask on the issue and a maintainer can make an exception." > /dev/null
-          fi
-          echo "::error::$starters is saved for first-time contributors."
+          Please pick something from [help wanted](https://github.com/$GH_REPO/labels/help%20wanted) instead. If nobody has taken this one for a while, ask on the issue and a maintainer can make an exception.
+          EOF
+          echo "::error title=Saved for newcomers::$starters is for first-time contributors, and you already have a pull request merged here. Please pick a 'help wanted' issue instead, or ask on the issue for an exception."
           exit 1
