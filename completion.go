@@ -1,0 +1,63 @@
+package main
+
+import "fmt"
+
+const commandWords = "cron ci ssh record explain env diff list clean completion version help"
+const runWords = "--yes --list --json --input --timeout --max-runs"
+
+var completions = map[string]string{
+	"bash": `_whynot() {
+  local cur=${COMP_WORDS[COMP_CWORD]} words
+  if [ "$COMP_CWORD" = 1 ]; then
+    words="` + commandWords + `"
+  else
+    case ${COMP_WORDS[1]} in
+      cron|ci|ssh) words="` + runWords + ` -c --help" ;;
+      explain) words="` + runWords + ` --help" ;;
+      record) words="-o -c --help" ;;
+      env) words="-o --help" ;;
+      list) words="--json --help" ;;
+      completion) words="bash zsh fish" ;;
+      help) words="` + commandWords + `" ;;
+    esac
+  fi
+  COMPREPLY=($(compgen -W "$words" -- "$cur"))
+}
+complete -o default -F _whynot whynot`,
+	"zsh": `#compdef whynot
+_whynot() {
+  local -a words_
+  if (( CURRENT == 2 )); then
+    words_=(` + commandWords + `)
+  else
+    case $words[2] in
+      cron|ci|ssh) words_=(` + runWords + ` -c --help) ;;
+      explain) words_=(` + runWords + ` --help) ;;
+      record) words_=(-o -c --help) ;;
+      env) words_=(-o --help) ;;
+      list) words_=(--json --help) ;;
+      completion) words_=(bash zsh fish) ;;
+      help) words_=(` + commandWords + `) ;;
+    esac
+  fi
+  compadd -- $words_
+  _files
+}
+compdef _whynot whynot`,
+	"fish": `complete -c whynot -n __fish_use_subcommand -f -a "` + commandWords + `"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l yes -d "Do not ask first"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l list -d "Only list differences"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain list" -l json -d "Print JSON"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l input -x -d "Answer to type"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l timeout -x -d "Limit for each run"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l max-runs -x -d "Most runs to try"
+complete -c whynot -n "__fish_seen_subcommand_from completion" -f -a "bash zsh fish"`,
+}
+
+func cmdCompletion(args []string) int {
+	if len(args) != 1 || completions[args[0]] == "" {
+		return fail("name your shell: whynot completion bash|zsh|fish")
+	}
+	fmt.Println(completions[args[0]])
+	return 0
+}

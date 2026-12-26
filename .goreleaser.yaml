@@ -1,0 +1,16 @@
+version: 2
+builds:
+  - env: [CGO_ENABLED=0]
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Tag }}"]
+    mod_timestamp: "{{ .CommitTimestamp }}"
+archives:
+  # Plain files, with the names the README links to.
+  - formats: [binary]
+    name_template: "whynot-{{ .Os }}-{{ .Arch }}"
+checksum:
+  name_template: checksums.txt
+changelog:
+  use: github-native

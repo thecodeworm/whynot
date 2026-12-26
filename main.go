@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -21,26 +22,42 @@ var version = "dev"
 
 const usage = `whynot: find out why a command works here but not there
 
-  whynot cron -- ./backup.sh       check a command against cron's setup, right now
+Will it work there? Checks right now, without waiting:
+  whynot cron -- ./backup.sh       in cron
+  whynot ci -- ./test.sh           on a clean CI machine, like GitHub Actions
+  whynot ssh -- ./deploy-check.sh  over ssh or su, where .bashrc does not load
+
+It worked here and failed there. Record both, then ask:
   whynot record -- ./backup.sh     run a command and remember how it was run
   whynot explain                   compare the last pass and the last fail
 
   whynot explain good.json bad.json
+Just compare two setups, running nothing:
+  whynot env -o ci.json            save this setup (folder, variables, and more)
+  whynot diff ci.json              compare a saved setup with this shell
+
   whynot list                      show recordings
   whynot clean                     delete all recordings
+  whynot completion zsh            tab completion (bash, zsh or fish)
 
 Use -c for shell code:             whynot cron -c 'source .env && ./run'
 
-explain and cron run your command many times (often 10 to 40). They ask first.
-Do not use them on something like a deploy. Try 'whynot explain --list' to
-compare two recordings without running anything.
+explain, cron, ci and ssh run your command many times (often 10 to 40). They
+ask first. Do not use them on something like a deploy.
+
+'whynot help COMMAND' shows more about one command.
 
 Options for record:   -o FILE      save the recording to FILE
-Options for explain and cron:
+Options for explain, cron, ci and ssh:
   --yes                do not ask before running
   --list               only list the differences, run nothing
+  --json               print the answer as JSON
+  --input TEXT         type this when the command asks a question (repeatable)
   --timeout 30s        stop each run after this long
   --max-runs 100       give up after this many runs
+
+Exit codes: 0 it works there, or explain found the cause. 1 it fails there.
+            2 wrong usage. 3 no clear answer.
 `
 
 func main() { os.Exit(run(os.Args[1:])) }
@@ -55,25 +72,151 @@ func run(args []string) int {
 		fmt.Print(usage)
 		return 2
 	}
-	switch args[0] {
-	case "record":
-		return cmdRecord(args[1:])
-	case "explain":
-		return cmdExplain(args[1:])
-	case "cron":
-		return cmdCron(args[1:])
-	case "list":
-		return cmdList()
-	case "clean":
-		return cmdClean()
-	case "version", "--version", "-v":
-		fmt.Println("whynot", version)
+	name, rest := args[0], args[1:]
+	switch name {
+	case "--version", "-v":
+		name = "version"
+	case "--help", "-h":
+		name = "help"
+	}
+	help, known := commandHelp[name]
+	if !known {
+		return fail("unknown command %q. Try 'whynot help'.", name)
+	}
+	if wantsHelp(rest) {
+		fmt.Println(help)
 		return 0
-	case "help", "--help", "-h":
+	}
+	switch name {
+	case "record":
+		return cmdRecord(rest)
+	case "explain":
+		return cmdExplain(rest)
+	case "cron", "ci", "ssh":
+		return cmdPlace(name, rest)
+	case "env":
+		return cmdEnv(rest)
+	case "diff":
+		return cmdDiff(rest)
+	case "list":
+		return cmdList(rest)
+	case "completion":
+		return cmdCompletion(rest)
+	case "help":
+		if len(rest) == 1 && commandHelp[rest[0]] != "" {
+			fmt.Println(commandHelp[rest[0]])
+			return 0
+		}
 		fmt.Print(usage)
 		return 0
 	}
-	return fail("unknown command %q. Try 'whynot help'.", args[0])
+	// The rest take no arguments. Refuse any, so a typo never deletes something.
+	if len(rest) > 0 {
+		return fail("%s takes no arguments, but got %q", name, rest[0])
+	}
+	if name == "clean" {
+		return cmdClean()
+	}
+	fmt.Println("whynot", buildVersion())
+	return 0
+}
+
+// wantsHelp looks for --help among whynot's own options, not the command's.
+func wantsHelp(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--help" || a == "-help" || a == "-h":
+			return true
+		case a == "--" || !strings.HasPrefix(a, "-"):
+			return false
+		case takesValue[strings.TrimLeft(a, "-")]:
+			i++
+		}
+	}
+	return false
+}
+
+var takesValue = map[string]bool{"o": true, "c": true, "timeout": true, "max-runs": true, "input": true}
+
+const runOptions = `
+  --yes            do not ask before running
+  --list           only list the differences, run nothing
+  --json           print the answer as JSON
+  --input TEXT     type this when the command asks a question (repeatable)
+  --timeout 30s    stop each run after this long
+                   (normally 3 times the recorded run, and at least 10s)
+  --max-runs 100   give up after this many runs`
+
+const placeExit = `
+
+Exit codes: 0 it works there, 1 it fails there, 2 wrong usage, 3 no clear answer`
+
+var commandHelp = map[string]string{
+	"cron": `whynot cron [options] -- COMMAND
+whynot cron [options] -c 'SHELL CODE'
+
+Checks a command against cron's setup: a short PATH, /bin/sh, your home
+folder, and no terminal. Runs it many times, and asks first.
+` + runOptions + placeExit,
+	"ci": `whynot ci [options] -- COMMAND
+whynot ci [options] -c 'SHELL CODE'
+
+Checks a command against a clean CI machine: CI=true, UTC time, only basic
+programs, the top folder of the Git checkout, and no terminal. Hosted runners
+have more programs installed. Runs it many times, and asks first.
+` + runOptions + placeExit,
+	"ssh": `whynot ssh [options] -- COMMAND
+whynot ssh [options] -c 'SHELL CODE'
+
+Checks a command as ssh or su would run it on this machine: your account, but
+without .bashrc or .zshrc, and no terminal. It does not connect anywhere.
+Runs the command many times, and asks first.
+` + runOptions + placeExit,
+	"record": `whynot record [-o FILE] -- COMMAND
+whynot record [-o FILE] -c 'SHELL CODE'
+
+Runs a command once, as normal, and remembers how it was run. Passes through
+its output and exit code. -o saves to FILE instead of ~/.whynot.`,
+	"explain": `whynot explain [options]
+whynot explain [options] PASSED FAILED
+
+Finds what makes the failed run fail. Uses the latest recordings of the same
+command, or two files or names from 'whynot list'. Runs the command many
+times, and asks first.
+` + runOptions + `
+
+Exit codes: 0 cause found, 2 wrong usage, 3 no clear answer`,
+	"env": `whynot env [-o FILE]
+
+Prints this setup: folder, time zone, terminal, limits and variables. Secrets
+are hidden. Handy at the top of a CI job. -o saves it for 'whynot diff'.`,
+	"diff": `whynot diff SAVED
+whynot diff SAVED SAVED
+
+Compares a saved setup with this shell, or two with each other. Runs nothing.`,
+	"list": `whynot list [--json]
+
+Shows recordings, newest first.`,
+	"clean": `whynot clean
+
+Deletes every recording in ~/.whynot.`,
+	"completion": `whynot completion bash|zsh|fish
+
+Prints tab completion for your shell. For example, in ~/.zshrc after compinit:
+  source <(whynot completion zsh)`,
+	"version": "whynot version\n\nPrints the version.",
+	"help":    "whynot help [COMMAND]",
+}
+
+func buildVersion() string {
+	if version != "dev" {
+		return version
+	}
+	// Set when installed with 'go install ...@v1.2.3'.
+	if i, ok := debug.ReadBuildInfo(); ok && strings.HasPrefix(i.Main.Version, "v") {
+		return i.Main.Version
+	}
+	return version
 }
 
 func newFlags(name string) *flag.FlagSet {
@@ -115,18 +258,25 @@ func cmdRecord(args []string) int {
 
 type explainFlags struct {
 	yes, list bool
+	json      bool
 	timeout   time.Duration
 	maxRuns   int
+	input     []string
 }
 
 func (x *explainFlags) add(fs *flag.FlagSet) {
 	fs.BoolVar(&x.yes, "yes", false, "")
 	fs.BoolVar(&x.list, "list", false, "")
+	fs.BoolVar(&x.json, "json", false, "")
 	fs.DurationVar(&x.timeout, "timeout", 0, "")
 	fs.IntVar(&x.maxRuns, "max-runs", 100, "")
+	fs.Func("input", "", func(s string) error { x.input = append(x.input, s); return nil })
 }
 
 func sameCommand(a, b Context) bool {
+	if !a.hasCommand() || !b.hasCommand() {
+		return false
+	}
 	if a.Script != "" || b.Script != "" {
 		return a.Script == b.Script
 	}
@@ -179,50 +329,16 @@ func cmdExplain(args []string) int {
 	if err != nil {
 		return fail("%v", err)
 	}
+	if !good.Context.hasCommand() || !bad.Context.hasCommand() {
+		return fail("one of these was saved by 'whynot env' and has no command. Use: whynot diff")
+	}
 	if good.ExitCode != 0 || bad.ExitCode == 0 {
 		return fail("need one passing and one failing recording, but these both %s",
 			map[bool]string{true: "passed", false: "failed"}[good.ExitCode == 0])
 	}
-	return investigate(good, bad, x)
-}
-
-// cronContext is what cron gives a job on macOS, Debian and Ubuntu by default.
-func cronContext(c Context) Context {
-	n := c.clone()
-	home := c.Env["HOME"]
-	if home == "" {
-		home = "/"
-	}
-	n.Env = map[string]string{"HOME": home, "SHELL": "/bin/sh", "PATH": "/usr/bin:/bin"}
-	for _, k := range []string{"LOGNAME", "USER"} {
-		if v := c.Env[k]; v != "" {
-			n.Env[k] = v
-		}
-	}
-	n.Cwd, n.TTY, n.Umask = home, [3]bool{}, 0o022
-	return n
-}
-
-func cmdCron(args []string) int {
-	fs := newFlags("cron")
-	var x explainFlags
-	x.add(fs)
-	script := fs.String("c", "", "")
-	if err := fs.Parse(args); err != nil {
-		return fail("%v", err)
-	}
-	if (*script == "") == (fs.NArg() == 0) {
-		return fail("give one command, like: whynot cron -- ./backup.sh")
-	}
-	good, err := capture(fs.Args(), *script)
-	if err != nil {
-		return fail("%v", err)
-	}
-	bad := good
-	bad.Context, bad.Place = cronContext(good.Context), "cron"
 	code := investigate(good, bad, x)
-	if strings.Contains(good.Context.command(), "%") {
-		fmt.Println(`Also: cron treats % as a line break. Write \% in your crontab.`)
+	if code == 1 { // explaining a failure is success here
+		return 0
 	}
 	return code
 }
@@ -232,8 +348,11 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 	now := currentEnv()
 	p := newPrinter(os.Stdout)
 	if x.list {
-		_, _, factors, untested, _ := compare(good, bad, host, now)
-		p.list(factors, untested)
+		_, _, factors, untested, unchecked := compare(good, bad, host, now, true)
+		if x.json {
+			return printJSON(differences(factors, untested, unchecked))
+		}
+		p.list([2]string{"works", "fails"}, factors, untested, unchecked)
 		return 0
 	}
 	if good.Host != host && bad.Host != host {
@@ -246,16 +365,16 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 		if !term.IsTerminal(0) {
 			return fail("explain runs your command many times. Add --yes if that is safe, or --list to only compare")
 		}
-		fmt.Printf("This will run your command many times (often 10 to 40):\n\n  %s\n\nIs that safe? [y/N] ", clean(good.Context.command(), 300))
+		fmt.Fprintf(os.Stderr, "This will run your command many times (often 10 to 40):\n\n  %s\n\nIs that safe? [y/N] ", clean(good.Context.command(), 300))
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
-			fmt.Println("Nothing was run.")
+			fmt.Fprintln(os.Stderr, "Nothing was run.")
 			return 2
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	e := &experiment{ctx: ctx, timeout: x.timeout, maxRuns: x.maxRuns}
+	e := &experiment{ctx: ctx, timeout: x.timeout, maxRuns: x.maxRuns, input: x.input}
 	if term.IsTerminal(2) {
 		e.progress = func(n int) { fmt.Fprintf(os.Stderr, "\rtest run %d...", n) }
 	}
@@ -263,17 +382,35 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 	if e.progress != nil {
 		fmt.Fprint(os.Stderr, "\r\033[K")
 	}
-	p.report(rep, bad.ExitCode)
-	if rep.Status == "found" {
+	if x.json {
+		printJSON(rep.answer())
+	} else {
+		p.report(rep, bad.ExitCode)
+	}
+	switch {
+	case rep.Status == "found":
+		return 1
+	case bad.ExitCode == 0 && (rep.Status == "bad-passes" || rep.Status == "same"):
 		return 0
 	}
-	return 1
+	return 3
 }
 
-func cmdList() int {
+func cmdList(args []string) int {
+	fs := newFlags("list")
+	asJSON := fs.Bool("json", false, "")
+	if err := fs.Parse(args); err != nil {
+		return fail("%v", err)
+	}
+	if fs.NArg() > 0 {
+		return fail("list takes no arguments, but got %q", fs.Arg(0))
+	}
 	all, err := loadAll()
 	if err != nil {
 		return fail("%v", err)
+	}
+	if *asJSON {
+		return printJSON(listing(all))
 	}
 	if len(all) == 0 {
 		fmt.Println("No recordings yet.")

@@ -36,7 +36,11 @@ type Report struct {
 	Fixed     Context
 	BadPlace  string
 	Unchecked []string // hidden in both recordings, so never compared
+	Notes     []string // extra help that goes with the answer
 }
+
+// hiddenValue stands in for a secret that was not saved and is not set here.
+const hiddenValue = "hidden-by-whynot"
 
 func ptr(s string) *string { return &s }
 
@@ -80,16 +84,18 @@ func missingPaths(v string) bool {
 
 // compare lines up two recordings. It returns the two contexts to run, which
 // have had hidden values and machine-specific values filled in from here.
-func compare(good, bad Snapshot, host string, now map[string]string) (g, b Context, factors []Factor, untested, unchecked []string) {
+//
+// With raw set, nothing is replaced, for showing differences without running.
+func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (g, b Context, factors []Factor, untested, unchecked []string) {
 	g, b = good.Context.clone(), bad.Context.clone()
-	otherMachine := good.Host != bad.Host || good.OS != bad.OS
+	otherMachine := !raw && (good.Host != bad.Host || good.OS != bad.OS)
 	localIsBad := otherMachine && bad.Host == host
 
 	// Hidden values are not stored. Use the ones from the current environment.
 	fill := func(name string, c *Context) bool {
 		v, ok := now[name]
 		if !ok {
-			v = "hidden-by-whynot"
+			v = hiddenValue
 		}
 		c.Env[name] = v
 		return ok
@@ -99,7 +105,7 @@ func compare(good, bad Snapshot, host string, now map[string]string) (g, b Conte
 		if _, plain := bad.Context.Env[n]; inBad || plain {
 			unchecked = append(unchecked, n)
 		}
-		if !fill(n, &g) {
+		if !fill(n, &g) && !raw {
 			untested = append(untested, fmt.Sprintf("%s: its hidden value is not set in this shell, so it was tested with a fake one", n))
 		}
 		if inBad {
@@ -114,6 +120,10 @@ func compare(good, bad Snapshot, host string, now map[string]string) (g, b Conte
 				unchecked = append(unchecked, n)
 			}
 		}
+	}
+
+	if gz, bz := g.zone(), b.zone(); gz != "" && bz != "" && gz != bz {
+		g.Env["TZ"], b.Env["TZ"] = gz, bz
 	}
 
 	names := map[string]bool{}
@@ -169,7 +179,7 @@ func compare(good, bad Snapshot, host string, now map[string]string) (g, b Conte
 	if g.Cwd != b.Cwd {
 		_, ge := os.Stat(g.Cwd)
 		_, be := os.Stat(b.Cwd)
-		if ge != nil || be != nil {
+		if !raw && (ge != nil || be != nil) {
 			untested = append(untested, fmt.Sprintf("folder: %s vs %s (not both on this machine)", g.Cwd, b.Cwd))
 			if ge != nil {
 				g.Cwd = b.Cwd
@@ -259,6 +269,7 @@ func withFactors(base Context, fs []Factor) Context {
 type experiment struct {
 	ctx      context.Context
 	timeout  time.Duration
+	input    []string
 	maxRuns  int
 	runs     int
 	stopped  string
@@ -277,7 +288,7 @@ func (e *experiment) run(c Context) Result {
 	if e.progress != nil {
 		e.progress(e.runs)
 	}
-	r := replay(e.ctx, c, e.timeout)
+	r := replay(e.ctx, c, e.timeout, e.input)
 	if e.ctx.Err() != nil {
 		e.stopped = "stopped"
 	}
@@ -285,7 +296,7 @@ func (e *experiment) run(c Context) Result {
 }
 
 func explain(e *experiment, good, bad Snapshot, host string, now map[string]string) Report {
-	g, b, factors, untested, unchecked := compare(good, bad, host, now)
+	g, b, factors, untested, unchecked := compare(good, bad, host, now, false)
 	rep := Report{Total: len(factors) + len(untested), Factors: factors, Untested: untested, Unchecked: unchecked, BadPlace: bad.Place}
 	end := func(status, detail string) Report {
 		rep.Runs = e.runs
@@ -303,6 +314,9 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 	r := e.run(g)
 	if !r.passed() {
 		rep.Failure = r
+		if r.TimedOut && g.TTY[0] && asksQuestion(r.Output) {
+			return end("needs-input", "")
+		}
 		return end("good-fails", r.Problem)
 	}
 	rep.Failure = e.run(b)
@@ -334,6 +348,7 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 		return end("flaky", "")
 	}
 	rep.Causes, rep.Fixed = causes, fixed
+	rep.Notes = notes(causes, rep.Failure, fixed, good.Host == host)
 	return end("found", "")
 }
 

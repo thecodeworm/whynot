@@ -9,14 +9,14 @@ run() {
   docker run --rm -v "$PWD:/src" -v "$PWD/.cache:/cache" -w /src \
     -e GOCACHE=/cache/build -e GOMODCACHE=/cache/mod -e CGO_ENABLED=0 -e VERSION golang:1.26 sh -c "$1"
 }
-linux_tests() { run 'test -z "$(gofmt -l . | tee /dev/stderr)" && go vet . && go test -count=1 -v .'; }
+linux_tests() { run 'test -z "$(gofmt -l *.go | tee /dev/stderr)" && go vet . && go test -count=1 -v .'; }
 mac_tests() {
   case $(uname -m) in arm64) arch=arm64 ;; *) arch=amd64 ;; esac
   run "GOOS=darwin GOARCH=$arch go test -c -o dist/tests-darwin ." && ./dist/tests-darwin -test.v
 }
 if [ "${1:-}" != test ]; then
   run 'set -e; for t in darwin/arm64 darwin/amd64 linux/arm64 linux/amd64; do
-    GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -ldflags "-s -w -X main.version=${VERSION:-dev}" -o "dist/whynot-${t%/*}-${t#*/}" .; done'
+    GOOS=${t%/*} GOARCH=${t#*/} go build -buildvcs=false -trimpath -ldflags "-s -w -X main.version=${VERSION:-dev}" -o "dist/whynot-${t%/*}-${t#*/}" .; done'
   ls dist
   exit
 fi

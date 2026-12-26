@@ -1,0 +1,111 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"time"
+)
+
+// The JSON output. Fields may be added, but existing ones keep their meaning.
+
+type jsonDifference struct {
+	Kind  string  `json:"kind"`
+	Name  string  `json:"name"`
+	Works *string `json:"works"` // null means not set
+	Fails *string `json:"fails"`
+}
+
+type jsonCause struct {
+	jsonDifference
+	Message string `json:"message"`
+	Fix     string `json:"fix"`
+}
+
+type jsonDifferences struct {
+	Differences []jsonDifference `json:"differences"`
+	Untested    []string         `json:"untested"`
+	Hidden      []string         `json:"hidden"`
+}
+
+type jsonAnswer struct {
+	Status      string      `json:"status"`
+	Differences int         `json:"differences"`
+	Runs        int         `json:"runs"`
+	Causes      []jsonCause `json:"causes"`
+	Notes       []string    `json:"notes"`
+	ExitCode    int         `json:"exit_code"`
+	TimedOut    bool        `json:"timed_out"`
+	Error       string      `json:"error"`
+	Untested    []string    `json:"untested"`
+	Hidden      []string    `json:"hidden"`
+}
+
+type jsonRecording struct {
+	ID       string    `json:"id"`
+	Time     time.Time `json:"time"`
+	Place    string    `json:"place"`
+	Command  string    `json:"command"`
+	ExitCode int       `json:"exit_code"`
+}
+
+func printJSON(v any) int {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return fail("%v", err)
+	}
+	fmt.Fprintln(os.Stdout, string(b))
+	return 0
+}
+
+// list turns a missing list into [], which is easier to use than null.
+func list(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+func (f Factor) json() jsonDifference {
+	value := func(v *string) *string {
+		if v == nil || f.Kind != "env" || (*v != hiddenValue && !isSecret(f.Name, *v)) {
+			return v
+		}
+		return ptr("(hidden)")
+	}
+	return jsonDifference{f.Kind, f.Name, value(f.Good), value(f.Bad)}
+}
+
+func differences(fs []Factor, untested, hidden []string) jsonDifferences {
+	d := jsonDifferences{[]jsonDifference{}, list(untested), list(hidden)}
+	for _, f := range fs {
+		d.Differences = append(d.Differences, f.json())
+	}
+	return d
+}
+
+func (r Report) answer() jsonAnswer {
+	a := jsonAnswer{
+		Status: r.Status, Differences: r.Total, Runs: r.Runs, Causes: []jsonCause{}, Notes: list(r.Notes),
+		ExitCode: r.Failure.Code, TimedOut: r.Failure.TimedOut, Error: r.Failure.Output,
+		Untested: list(r.Untested), Hidden: list(r.Unchecked),
+	}
+	if len(r.Causes) == 0 {
+		return a
+	}
+	lost := lostProgram(r.Failure.Output, r.Fixed)
+	_, script := noShebang(r.Fixed)
+	p := printer{}
+	for _, f := range r.Causes {
+		a.Causes = append(a.Causes, jsonCause{f.json(), p.cause(f, lost, r.BadPlace, script), fix(f, r.BadPlace, r.Fixed, lost)})
+	}
+	return a
+}
+
+func listing(all []Snapshot) []jsonRecording {
+	out := []jsonRecording{}
+	for _, s := range all {
+		out = append(out, jsonRecording{s.ID, s.Time, s.Place, s.Context.command(), s.ExitCode})
+	}
+	return out
+}

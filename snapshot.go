@@ -29,6 +29,7 @@ type Context struct {
 	Umask  int               `json:"umask"`
 	NoFile uint64            `json:"nofile,omitempty"` // 0 means unlimited or unknown
 	TTY    [3]bool           `json:"tty"`
+	Zone   string            `json:"zone,omitempty"` // the system time zone, used when TZ is not set
 }
 
 // Snapshot is one recorded run.
@@ -127,12 +128,15 @@ func capture(argv []string, script string) (Snapshot, error) {
 		Time:    now,
 		Context: Context{
 			Argv: argv, Script: script, Cwd: cwd, Env: env, Umask: umask, NoFile: nofile,
-			TTY: [3]bool{term.IsTerminal(0), term.IsTerminal(1), term.IsTerminal(2)},
+			TTY:  [3]bool{term.IsTerminal(0), term.IsTerminal(1), term.IsTerminal(2)},
+			Zone: systemZone(),
 		},
 		Place: detectPlace(env), Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
 		UID: os.Getuid(), Groups: groups,
 	}
-	s.Program, _ = resolve(s.Context)
+	if len(argv) > 0 || script != "" {
+		s.Program, _ = resolve(s.Context)
+	}
 	return s, nil
 }
 
@@ -142,8 +146,10 @@ func detectPlace(env map[string]string) string {
 		return "github"
 	case env["CI"] != "" && env["CI"] != "false":
 		return "ci"
-	case parentIsCron():
+	case hasParent("cron", "crond"):
 		return "cron"
+	case !term.IsTerminal(0) && (env["SSH_CONNECTION"] != "" || hasParent("su", "sudo", "runuser")):
+		return "ssh"
 	case env["INVOCATION_ID"] != "" && !term.IsTerminal(0):
 		return "systemd"
 	case term.IsTerminal(0):
@@ -152,15 +158,15 @@ func detectPlace(env map[string]string) string {
 	return "other"
 }
 
-// parentIsCron walks up the process tree, since cron starts a shell first.
-func parentIsCron() bool {
+// hasParent walks up the process tree, since cron starts a shell first.
+func hasParent(names ...string) bool {
 	pid := os.Getppid()
 	for i := 0; i < 5 && pid > 1; i++ {
 		parent, name, ok := process(pid)
 		if !ok {
 			return false
 		}
-		if name = strings.ToLower(filepath.Base(name)); name == "cron" || name == "crond" {
+		if name = strings.ToLower(filepath.Base(name)); has(names, name) {
 			return true
 		}
 		pid = parent
@@ -192,6 +198,38 @@ func process(pid int) (parent int, name string, ok bool) {
 	}
 	parent, err = strconv.Atoi(f[0])
 	return parent, f[1], err == nil
+}
+
+// systemZone reads the machine's time zone. Most people never set TZ, so
+// comparing that variable alone would miss a laptop vs. a UTC server.
+func systemZone() string {
+	if p, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
+		if _, z, ok := strings.Cut(p, "zoneinfo/"); ok {
+			return plainZone(z)
+		}
+	}
+	if b, err := os.ReadFile("/etc/timezone"); err == nil && len(b) > 0 {
+		return plainZone(strings.TrimSpace(string(b)))
+	}
+	if _, err := os.Stat("/etc/localtime"); err != nil {
+		return "UTC" // what the C library uses when nothing is configured
+	}
+	return ""
+}
+
+func plainZone(z string) string {
+	switch z {
+	case "Etc/UTC", "Etc/UCT", "UCT", "Zulu", "Etc/Zulu", "Universal", "Etc/Universal":
+		return "UTC"
+	}
+	return z
+}
+
+func (c Context) zone() string {
+	if z := c.Env["TZ"]; z != "" {
+		return plainZone(z)
+	}
+	return c.Zone
 }
 
 // ---- secrets ----
@@ -248,7 +286,21 @@ func (s Snapshot) save(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return path, os.WriteFile(path, append(b, '\n'), 0o600)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	// A file that already existed keeps its old permissions, so set them again.
+	if st, err := f.Stat(); err == nil && st.Mode().IsRegular() {
+		if err := f.Chmod(0o600); err != nil {
+			return "", err
+		}
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		return "", err
+	}
+	return path, f.Close()
 }
 
 func loadFile(path string) (Snapshot, error) {
@@ -260,7 +312,7 @@ func loadFile(path string) (Snapshot, error) {
 	if err := json.Unmarshal(b, &s); err != nil {
 		return s, fmt.Errorf("%s is not a whynot recording: %w", path, err)
 	}
-	if s.Version != 1 || (len(s.Context.Argv) == 0 && s.Context.Script == "") {
+	if s.Version != 1 {
 		return s, fmt.Errorf("%s is not a recording this version of whynot can read", path)
 	}
 	if s.Context.Env == nil {

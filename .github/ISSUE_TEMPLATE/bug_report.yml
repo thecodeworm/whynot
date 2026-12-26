@@ -1,0 +1,39 @@
+name: Bug report
+description: whynot gave a wrong answer, no answer, or crashed
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Please do not upload recording files.** They hold your variables and
+        the command you ran, and hidden secrets are found by pattern, so one
+        can slip through.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Paste whynot's output, after checking it for private details.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: The smallest script that shows it
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: Output of `whynot version`
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: macOS 26 on Apple Silicon, or Debian 13 on x86-64
+    validations:
+      required: true
+  - type: dropdown
+    id: place
+    attributes:
+      label: Where does the command fail?
+      options: [cron, GitHub Actions, Another CI, ssh or su, systemd, An editor or AI agent, Somewhere else]

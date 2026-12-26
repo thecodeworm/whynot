@@ -109,13 +109,26 @@ func exitCode(err error) int {
 	return 1
 }
 
-// startCmd builds and starts a command. Scripts with no #! line are run with
-// /bin/sh, which is what shells do.
-func startCmd(build func(path string, args []string) *exec.Cmd, path string, args []string) (*exec.Cmd, error) {
+// plainScriptShell is what runs a script that has no #! line. Bash runs it
+// itself, and most others hand it to /bin/sh, so the same file can work in a
+// terminal and fail in cron.
+func (c Context) plainScriptShell() string {
+	switch sh := c.Env["SHELL"]; filepath.Base(sh) {
+	case "bash", "dash", "ksh":
+		if executable(sh) {
+			return sh
+		}
+	}
+	return "/bin/sh"
+}
+
+func startCmd(c Context, build func(path string, args []string) *exec.Cmd, path string) (*exec.Cmd, error) {
+	args := c.argv()
 	cmd := build(path, args)
 	err := cmd.Start()
 	if errors.Is(err, syscall.ENOEXEC) {
-		cmd = build("/bin/sh", append([]string{"sh", path}, args[1:]...))
+		sh := c.plainScriptShell()
+		cmd = build(sh, append([]string{filepath.Base(sh), path}, args[1:]...))
 		err = cmd.Start()
 	}
 	return cmd, err
@@ -145,7 +158,7 @@ func record(s *Snapshot) {
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sig)
-	cmd, err := startCmd(build, path, s.Context.argv())
+	cmd, err := startCmd(s.Context, build, path)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		s.ExitCode, s.Stderr = startCode(err), err.Error()
@@ -181,7 +194,8 @@ type Result struct {
 func (r Result) passed() bool { return r.Code == 0 && !r.TimedOut && r.Problem == "" }
 
 // replay runs the command in a recreated context, with its output captured.
-func replay(parent context.Context, c Context, timeout time.Duration) Result {
+// Any input is typed into the terminal, for commands that ask questions.
+func replay(parent context.Context, c Context, timeout time.Duration, input []string) Result {
 	path, err := resolve(c)
 	if err != nil {
 		return Result{Code: startCode(err), Output: err.Error()}
@@ -236,13 +250,16 @@ func replay(parent context.Context, c Context, timeout time.Duration) Result {
 		}
 		return Result{Code: 1, Problem: err.Error()}
 	}
-	cmd, err := startCmd(build, path, c.argv())
+	cmd, err := startCmd(c, build, path)
 	restore()
 	if slave != nil {
 		slave.Close()
 	}
 	if err != nil {
 		return Result{Code: startCode(err), Output: err.Error()}
+	}
+	if master != nil && c.TTY[0] && len(input) > 0 {
+		go func() { _, _ = io.WriteString(master, strings.Join(input, "\n")+"\n") }()
 	}
 	drained := make(chan struct{})
 	go func() {

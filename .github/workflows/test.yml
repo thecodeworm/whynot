@@ -3,9 +3,30 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "17 6 * * 1" # weekly, to catch newly reported vulnerabilities
 permissions:
   contents: read
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: Formatting
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: Known vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: Release config
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.7
+          args: check
   test:
     strategy:
       fail-fast: false
@@ -14,10 +35,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version-file: go.mod
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
       - run: go vet ./...
       - run: go test -count=1 -v ./...
       - run: go build -o whynot .
@@ -27,6 +50,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/tools"
           printf '#!/bin/sh\necho deployed\n' > "$RUNNER_TEMP/tools/faketool"
+          # shellcheck disable=SC2016
           printf '#!/bin/sh\nset -eu\necho "$APP_REGION"\nfaketool\n' > job.sh
           chmod +x job.sh "$RUNNER_TEMP/tools/faketool"
       - name: Passing run

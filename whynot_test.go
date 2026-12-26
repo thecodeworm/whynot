@@ -111,7 +111,7 @@ func TestTenFailures(t *testing.T) {
 			nil,
 			side{env: []string{"SHELL=/bin/bash"}}, side{env: []string{"SHELL=/bin/sh"}},
 			[]string{"-c", "cat <(echo hi)"},
-			[]string{"1 causes the failure", "SHELL is /bin/sh where it fails, but /bin/bash where it works"}},
+			[]string{"1 causes the failure", "the command runs with /bin/sh where it fails, but /bin/bash where it works", "This is bash syntax, but sh ran it", "export SHELL=/bin/bash"}},
 		{"04 variable only set in the shell profile",
 			map[string]string{"job.sh": "#!/bin/sh\nset -u\necho \"$REPORT_REGION\"\n"},
 			side{env: []string{"REPORT_REGION=eu-west-1"}}, side{},
@@ -199,7 +199,7 @@ func TestDoesNotGuess(t *testing.T) {
 		b.write("data", "")
 		record(b, side{env: clutter})
 		out, code := b.whynot(side{}, "explain", "--yes")
-		if code != 1 || !strings.Contains(out, "Not explained") {
+		if code != 3 || !strings.Contains(out, "Not explained") {
 			t.Errorf("exit %d\n%s", code, out)
 		}
 	})
@@ -211,7 +211,7 @@ func TestDoesNotGuess(t *testing.T) {
 		record(b, side{env: clutter})
 		record(b, side{})
 		out, code := b.whynot(side{}, "explain", "--yes")
-		if code != 1 || strings.Contains(out, "Proof") {
+		if code != 3 || strings.Contains(out, "Proof") {
 			t.Errorf("exit %d\n%s", code, out)
 		}
 	})
@@ -343,7 +343,7 @@ func TestDdmin(t *testing.T) {
 func TestOtherMachine(t *testing.T) {
 	good := Snapshot{Host: "mac", OS: "darwin", Context: Context{Argv: []string{"x"}, Cwd: "/", Env: map[string]string{"PATH": "/usr/bin", "TZ": "EST", "HOME": "/Users/a"}}}
 	bad := Snapshot{Host: "ci", OS: "linux", Context: Context{Argv: []string{"x"}, Cwd: "/no/such/dir", Env: map[string]string{"PATH": "/no/such/bin", "TZ": "UTC", "HOME": "/home/r"}}}
-	g, b, factors, untested, _ := compare(good, bad, "mac", nil)
+	g, b, factors, untested, _ := compare(good, bad, "mac", nil, false)
 	if len(factors) != 1 || factors[0].Name != "TZ" {
 		t.Errorf("factors: %+v", factors)
 	}
