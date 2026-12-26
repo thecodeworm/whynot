@@ -7,7 +7,23 @@ on:
 permissions:
   contents: read
 jobs:
+  # Run the tagged code on Apple Silicon before publishing a Mac binary.
+  macos-arm64:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: go test -count=1 ./...
+      - run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/whynot" .
+      - run: action/test.sh "$RUNNER_TEMP/whynot" --offline
   release:
+    needs: macos-arm64
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

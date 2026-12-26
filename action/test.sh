@@ -3,7 +3,7 @@
 # only called through check.
 # shellcheck disable=SC2016,SC2329
 # Tests run.sh the way a runner uses it, with made-up GITHUB_* values.
-# Usage: action/test.sh /path/to/whynot
+# Usage: action/test.sh /path/to/whynot [--offline]
 set -u
 
 whynot=$1
@@ -85,17 +85,19 @@ check "a program left running does not hold up the step" test $((SECONDS - start
 step 'exit 3' GITHUB_STEP_SUMMARY=/no/such/folder/summary.md
 check "a summary that cannot be written keeps the exit code" test "$code" = 3
 
-step 'exit 5' WHYNOT_PATH= WHYNOT_VERSION=v0.0.999
-check "a failed download keeps the exit code" test "$code" = 5
-check "a failed download is reported" in_summary "could not download"
-
 step 'exit 5' WHYNOT_PATH= WHYNOT_VERSION='v1.0.0/../x'
 check "a strange version is refused" in_out "must look like"
 
-# v0.2.0 is older than 'whynot summary', so this only tests the real download.
-step 'exit 6' WHYNOT_PATH= WHYNOT_VERSION=v0.2.0
-check "a release downloads and passes its checksum" in_summary "could not write one"
-check "and the exit code is still kept" test "$code" = 6
+if [ "${2:-}" != --offline ]; then
+  step 'exit 5' WHYNOT_PATH= WHYNOT_VERSION=v0.0.999
+  check "a failed download keeps the exit code" test "$code" = 5
+  check "a failed download is reported" in_summary "could not download"
+
+  # v0.2.0 is older than 'whynot summary', so this only tests the real download.
+  step 'exit 6' WHYNOT_PATH= WHYNOT_VERSION=v0.2.0
+  check "a release downloads and passes its checksum" in_summary "could not write one"
+  check "and the exit code is still kept" test "$code" = 6
+fi
 
 # Cancelling a job sends a signal to the script alone.
 : >"$GITHUB_STEP_SUMMARY"

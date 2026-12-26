@@ -7,12 +7,13 @@ on:
     - cron: "17 6 * * 1" # weekly, to catch newly reported vulnerabilities
 permissions:
   contents: read
-# A new push to a pull request replaces the run before it. Mac machines are few.
+# New commits replace older runs on the same PR or branch.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
   check:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -37,7 +38,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, macos-15-intel]
+        # Apple Silicon runs after merge and weekly, outside the PR queue.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm","macos-15-intel"]'
+          || github.event_name == 'push' && '["macos-26"]'
+          || '["ubuntu-latest","ubuntu-24.04-arm","macos-15-intel","macos-26"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -47,12 +51,17 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
-      - run: go vet ./...
-      - run: go test -count=1 -v ./...
-      - run: go build -o whynot .
+      # Linux ARM checks the action. Linux x64 already runs the Go suite.
+      - name: Go tests
+        if: matrix.os != 'ubuntu-24.04-arm'
+        run: |
+          go vet ./...
+          go test -count=1 -v ./...
+      - run: go build -o "$RUNNER_TEMP/whynot" .
 
       # A real CI failure: one step has the setup it needs, the next does not.
       - name: Prepare a command that needs a tool and a variable
+        if: matrix.os != 'ubuntu-24.04-arm'
         run: |
           mkdir -p "$RUNNER_TEMP/tools"
           printf '#!/bin/sh\necho deployed\n' > "$RUNNER_TEMP/tools/faketool"
@@ -60,15 +69,100 @@ jobs:
           printf '#!/bin/sh\nset -eu\necho "$APP_REGION"\nfaketool\n' > job.sh
           chmod +x job.sh "$RUNNER_TEMP/tools/faketool"
       - name: Passing run
+        if: matrix.os != 'ubuntu-24.04-arm'
         env:
           APP_REGION: eu
-        run: PATH="$PATH:$RUNNER_TEMP/tools" ./whynot record -- ./job.sh
+        run: PATH="$PATH:$RUNNER_TEMP/tools" "$RUNNER_TEMP/whynot" record -- ./job.sh
       - name: Failing run
-        run: if ./whynot record -- ./job.sh; then exit 1; fi
+        if: matrix.os != 'ubuntu-24.04-arm'
+        run: if "$RUNNER_TEMP/whynot" record -- ./job.sh; then exit 1; fi
       - name: whynot must find both causes
+        if: matrix.os != 'ubuntu-24.04-arm'
         run: |
-          ./whynot explain --yes | tee out.txt
+          "$RUNNER_TEMP/whynot" explain --yes | tee out.txt
           grep -F '2 together cause the failure' out.txt
           grep -F "PATH is missing $RUNNER_TEMP/tools" out.txt
           grep -F 'APP_REGION is not set where it fails' out.txt
           grep -F 'GITHUB_PATH' out.txt
+
+      # Exit codes, the report text, secrets, signals and downloads.
+      - name: Test the script
+        # The weekly run also checks the live release downloads.
+        run: action/test.sh "$RUNNER_TEMP/whynot" ${{ github.event_name != 'schedule' && '--offline' || '' }}
+
+      # The rest checks that action.yml wires the script up.
+      - name: A passing command
+        uses: ./
+        env:
+          APP_REGION: eu
+        with:
+          whynot-path: ${{ runner.temp }}/whynot
+          run: |
+            test "$APP_REGION" = eu
+            echo "FROM_COMMAND=yes" >> "$GITHUB_ENV"
+      - name: It can set variables for later steps
+        run: test "$FROM_COMMAND" = yes
+
+      - name: A failing command
+        id: failing
+        continue-on-error: true
+        uses: ./
+        with:
+          whynot-path: ${{ runner.temp }}/whynot
+          run: exit 42
+      - name: A missing program
+        id: missing
+        continue-on-error: true
+        uses: ./
+        with:
+          whynot-path: ${{ runner.temp }}/whynot
+          run: no-such-program-here
+      - name: Output that looks like Markdown and workflow commands
+        id: hostile
+        continue-on-error: true
+        uses: ./
+        with:
+          whynot-path: ${{ runner.temp }}/whynot
+          run: |
+            printf '%s\n' '```' '</details><img src=x>' '::error::this is only output'
+            exit 1
+
+      - name: Save a setup, as on a laptop
+        env:
+          APP_REGION: eu
+        run: '"$RUNNER_TEMP/whynot" env -o works.json'
+      - name: A setup file
+        id: setup
+        continue-on-error: true
+        uses: ./
+        with:
+          whynot-path: ${{ runner.temp }}/whynot
+          setup: works.json
+          run: |
+            set -u
+            echo "$APP_REGION"
+
+      - name: Every failing step must have failed
+        env:
+          OUTCOMES: >-
+            ${{ steps.failing.outcome }} ${{ steps.missing.outcome }} ${{ steps.hostile.outcome }}
+            ${{ steps.setup.outcome }}
+        run: test "$OUTCOMES" = "failure failure failure failure"
+
+  windows:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: windows
+        continue-on-error: true
+        uses: ./
+        with:
+          run: echo never
+      - shell: bash
+        env:
+          OUTCOME: ${{ steps.windows.outcome }}
+        run: test "$OUTCOME" = failure
