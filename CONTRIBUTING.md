@@ -83,11 +83,15 @@ says so, or labels it a clue.
 
 ## How hard is it?
 
-| Label | What to expect |
-| --- | --- |
-| `difficulty: easy` | a small change in one or two places |
-| `difficulty: medium` | several places, or some digging first |
-| `difficulty: hard` | a big change, or needs deep knowledge of a system |
+| Label | What to expect | SWoC | ECWoC |
+| --- | --- | --- | --- |
+| `difficulty: easy` | a small change in one or two places | Easy | Level 1 |
+| `difficulty: medium` | several places, or some digging first | Medium | Level 2 |
+| `difficulty: hard` | a big change, or needs deep knowledge of a system | Hard | Level 3 |
+
+The last two columns are for people here with Social Winter of Code (SWoC) or
+Elite Coders Winter of Code (ECWoC). Everyone else can ignore them, along with
+the `SWoC27`, `Easy`, `Medium` and `Hard` labels. All issues are open to everyone.
 
 ## Where things are
 
@@ -126,7 +130,9 @@ When the release is out, move the tag people use the action with:
 
 - Label an issue `good first issue` only if it names the file, shows how to see
   the problem, and needs no design decision.
-- To let someone else take one, add `newcomer-exception` to the pull request.
+- Give each issue one `difficulty:` label. Until SWoC ends on March 30, 2027, also
+  add `SWoC27` and the matching `Easy`, `Medium` or `Hard`.
+- To let someone else take a `good first issue`, add `newcomer-exception` to the pull request.
 - Credit people by name in `CHANGELOG.md`.
 
 Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
