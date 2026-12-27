@@ -60,19 +60,124 @@ func TestSaveKeepsOldFileWhenItFails(t *testing.T) {
 	// Someone else's file that this account may write to.
 	b.write("theirs/r.json", "precious")
 	os.Chmod(b.dir+"/theirs/r.json", 0o666)
+	out := b.saveAs(12345, "theirs/r.json")
+	if body, _ := os.ReadFile(b.dir + "/theirs/r.json"); string(body) != "precious" || !strings.Contains(out, "could not save") {
+		t.Errorf("the file now holds %q\n%s", body, out)
+	}
+}
+
+// saveAs records to a file as another account. Only root can do that.
+func (b box) saveAs(uid int, file string) string {
+	b.t.Helper()
 	os.Chmod(filepath.Dir(b.dir), 0o755)
 	os.Chmod(b.dir, 0o755)
-	cmd := exec.Command("/bin/sh", "-c", `cat "$0" > /tmp/whynot-as-other && chmod 755 /tmp/whynot-as-other`, self)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
+	program := b.dir + "/whynot"
+	if !exists(program) {
+		if out, err := exec.Command("/bin/cp", self, program).CombinedOutput(); err != nil {
+			b.t.Fatalf("%v %s", err, out)
+		}
+		os.Chmod(program, 0o755)
 	}
-	defer os.Remove("/tmp/whynot-as-other")
-	cmd = exec.Command("/tmp/whynot-as-other", "record", "-o", b.dir+"/theirs/r.json", "--", "true")
+	cmd := exec.Command(program, "record", "-o", filepath.Join(b.dir, file), "--", "true")
 	cmd.Dir, cmd.Env = "/", []string{"WHYNOT_TEST_MAIN=1", "HOME=/", "PATH=/usr/bin:/bin"}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 12345, Gid: 12345}}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(uid)}}
 	out, _ := cmd.CombinedOutput()
-	if body, _ := os.ReadFile(b.dir + "/theirs/r.json"); string(body) != "precious" || !strings.Contains(string(out), "could not save") {
-		t.Errorf("the file now holds %q\n%s", body, out)
+	return string(out)
+}
+
+// A new file can take the place of one that may not be written to. It must not.
+func TestSaveRespectsReadOnlyFiles(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write("dir/mine.json", "keep")
+	b.write("dir/theirs.json", "keep")
+	os.Chmod(b.dir+"/dir/mine.json", 0o444)
+	os.Chmod(b.dir+"/dir/theirs.json", 0o644)
+	check := func(name, out string) {
+		if body, _ := os.ReadFile(b.dir + "/dir/" + name); string(body) != "keep" || !strings.Contains(out, "could not save") {
+			t.Errorf("%s now holds %q\n%s", name, body, out)
+		}
+	}
+	if os.Geteuid() != 0 {
+		out, _ := b.whynot(side{}, "record", "-o", "dir/mine.json", "--", "true")
+		check("mine.json", out)
+		return
+	}
+	for _, f := range []string{"dir", "dir/mine.json"} {
+		if err := os.Chown(filepath.Join(b.dir, f), 12345, 12345); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("mine.json", b.saveAs(12345, "dir/mine.json"))
+	check("theirs.json", b.saveAs(12345, "dir/theirs.json"))
+}
+
+func TestSaveAsRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	b := newBox(t)
+	b.write("theirs.json", "old")
+	if err := os.Chown(b.dir+"/theirs.json", 12345, 12346); err != nil {
+		t.Fatal(err)
+	}
+	b.whynot(side{}, "record", "-o", "theirs.json", "--", "true")
+	st, err := os.Stat(b.dir + "/theirs.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sys := st.Sys().(*syscall.Stat_t); sys.Uid != 12345 || sys.Gid != 12346 || st.Mode().Perm() != 0o600 {
+		t.Errorf("now belongs to %d:%d, mode %v", sys.Uid, sys.Gid, st.Mode())
+	}
+	if _, err := loadFile(b.dir + "/theirs.json"); err != nil {
+		t.Error(err)
+	}
+
+	// Docker mounts this file by itself, so nothing can take its place.
+	const mounted = "/etc/hostname"
+	if old, err := os.ReadFile(mounted); err == nil && exists("/.dockerenv") {
+		out, _ := b.whynot(side{}, "env", "-o", mounted)
+		_, err := loadFile(mounted)
+		if e := os.WriteFile(mounted, old, 0o644); e != nil {
+			t.Fatal(e)
+		}
+		if err != nil {
+			t.Errorf("%v\n%s", err, out)
+		}
+	}
+}
+
+// In a shared folder, a link can lead root to a file it must not touch. Linux
+// refuses to follow one, so whynot may not follow it by itself.
+func TestSaveDoesNotFollowPlantedLinks(t *testing.T) {
+	protected, _ := os.ReadFile("/proc/sys/fs/protected_symlinks")
+	if os.Geteuid() != 0 || strings.TrimSpace(string(protected)) != "1" {
+		t.Skip("needs root, and Linux with protected_symlinks")
+	}
+	t.Parallel()
+	b := newBox(t)
+	b.write("passwd", "root")
+	shared := b.dir + "/shared"
+	os.Mkdir(shared, 0o700)
+	if err := os.Chmod(shared, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(shared, 12346, 12346); err != nil { // a link of the folder's owner is trusted
+		t.Fatal(err)
+	}
+	for link, to := range map[string]string{"r.json": "../passwd", "new.json": "../new"} {
+		if err := os.Symlink(to, shared+"/"+link); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Lchown(shared+"/"+link, 12345, 12345); err != nil {
+			t.Fatal(err)
+		}
+		if out, code := b.whynot(side{}, "record", "-o", "shared/"+link, "--", "true"); code != 0 || !strings.Contains(out, "could not save") {
+			t.Errorf("exit %d\n%s", code, out)
+		}
+	}
+	if body, _ := os.ReadFile(b.dir + "/passwd"); string(body) != "root" || exists(b.dir+"/new") {
+		t.Errorf("wrote through the link: %q", body)
 	}
 }
 

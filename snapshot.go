@@ -306,7 +306,6 @@ func storeDir() (string, error) {
 }
 
 func (s Snapshot) save(path string) (string, error) {
-	var target string
 	if path == "" {
 		d, err := storeDir()
 		if err != nil {
@@ -317,9 +316,6 @@ func (s Snapshot) save(path string) (string, error) {
 		}
 		closeToOthers(d)
 		path = filepath.Join(d, s.ID+".json")
-		target = path
-	} else {
-		target = followLinks(path)
 	}
 	s.Context = s.Context.clone()
 	s.Context.keepBytes()
@@ -327,45 +323,60 @@ func (s Snapshot) save(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	b = append(escapeUnseen(b), '\n')
-	st, statErr := os.Stat(target)
-	exists := statErr == nil
-	if strings.HasPrefix(target, "/dev/") || strings.HasPrefix(target, "/proc/") || (exists && !st.Mode().IsRegular()) {
-		return path, writeInto(target, b) // such as /dev/stdout
-	}
-	err = replaceFile(target, b)
-	if err != nil && exists && mine(st) {
-		// The folder may not allow a new file, but this one can still be used.
-		err = writeInto(target, b)
-	}
-	return path, err
+	return path, writePrivate(path, append(escapeUnseen(b), '\n'))
 }
 
-// followLinks finds the file that a link leads to, which may not exist yet.
-func followLinks(path string) string {
-	for range 40 {
-		to, err := os.Readlink(path)
-		if err != nil || strings.HasPrefix(path, "/dev/") || strings.HasPrefix(path, "/proc/") {
-			break
-		}
-		if !filepath.IsAbs(to) {
-			to = filepath.Dir(path) + "/" + to // not Join, which would undo link/..
-		}
-		path = to
+// writePrivate writes a file that only its owner can read. It replaces a normal
+// file in one step, so that a failure leaves the old one as it was.
+func writePrivate(path string, b []byte) error {
+	st, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return replaceFile(path, b, nil)
 	}
-	return path
+	if err != nil {
+		return err
+	}
+	// Open a link by its own name, never by where it leads: the system refuses
+	// to follow one that someone planted in a shared folder such as /tmp.
+	if !st.Mode().IsRegular() || strings.HasPrefix(path, "/dev/") || strings.HasPrefix(path, "/proc/") {
+		return writeInto(path, b, 0)
+	}
+	// Replacing needs only the folder's permission. Ask for the file's too.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	st, err = f.Stat()
+	f.Close()
+	if err != nil {
+		return err
+	}
+	err = replaceFile(path, b, st)
+	for _, e := range []error{syscall.EACCES, syscall.EPERM, syscall.EROFS, syscall.EBUSY, syscall.EXDEV} {
+		if errors.Is(err, e) { // the folder does not allow it, or the file is mounted by itself
+			return writeInto(path, b, syscall.O_NOFOLLOW)
+		}
+	}
+	return err
 }
 
 const unfinished = ".whynot-*.tmp"
 
 // replaceFile writes a new file next to the old one, readable only by this
 // account, and then swaps them. If anything fails, the old one is untouched.
-func replaceFile(path string, b []byte) error {
+// The new one belongs to whoever owned old, which matters when root saves.
+func replaceFile(path string, b []byte, old os.FileInfo) error {
 	f, err := os.CreateTemp(filepath.Dir(path), unfinished)
 	if err != nil {
 		return aboutFile(path, err)
 	}
 	err = f.Chmod(0o600)
+	if old != nil && err == nil {
+		sys := old.Sys().(*syscall.Stat_t)
+		if e := f.Chown(int(sys.Uid), int(sys.Gid)); os.Geteuid() == 0 {
+			err = e
+		}
+	}
 	if err == nil {
 		_, err = f.Write(b)
 	}
@@ -399,8 +410,8 @@ func aboutFile(path string, err error) error {
 
 // writeInto writes to what is already there. It changes nothing until it knows
 // that the file will be private.
-func writeInto(path string, b []byte) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
+func writeInto(path string, b []byte, flags int) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|flags, 0o600)
 	if err != nil {
 		return err
 	}
