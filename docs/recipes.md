@@ -17,8 +17,9 @@ Add this line with `crontab -e`:
 */15 * * * * /home/sam/.local/bin/whynot record -- /home/sam/bin/backup.sh
 ```
 
-It records the job as cron ran it, so `whynot explain` can find what is
-different when the same job passes in your terminal.
+It records the job as cron ran it. Run
+`whynot record -- /home/sam/bin/backup.sh` in your terminal too, then
+`whynot explain` to compare the two recordings.
 
 ## A systemd service
 
@@ -31,6 +32,7 @@ Description=Backup
 
 [Service]
 Type=oneshot
+User=sam
 ExecStart=/home/sam/.local/bin/whynot record -- /home/sam/bin/backup.sh
 
 [Install]
@@ -38,7 +40,10 @@ WantedBy=multi-user.target
 ```
 
 systemd starts a job without a terminal and with a small set of variables, and
-the recording keeps that setup.
+the recording keeps that setup. `User=sam` runs it as you, so the recording
+goes to your own `~/.whynot`; change `sam` to your own user name. Run
+`whynot record -- /home/sam/bin/backup.sh` in your terminal too, then
+`whynot explain` to compare the two recordings.
 
 ## A Git hook
 
