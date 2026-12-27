@@ -392,19 +392,16 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 	case "stopped":
 		p.f("Stopped after %d runs.\n", r.Runs)
 	}
-	output := r.Failure.Output
-	if r.Status == "bad-passes" { // it only failed when it was recorded
-		output = recordedErr
-	}
-	c := errorClue(output)
-	if c == "" {
-		c = missingClue(r.Failure.Output, r.Cwd)
-	}
-	if c == "" {
-		c = permissionClue(r.Failure.Output, r.Cwd)
-	}
-	if c == "" && r.Status != "good-fails" {
-		c = clue(output)
+	c := ""
+	if f := newFailing(r.Failed, r.Failure.Code); r.Status == "bad-passes" { // it only failed when it was recorded
+		f.code = recordedExit
+		if c = textClue(recordedErr, f); c == "" {
+			c = clue(recordedErr, f)
+		}
+	} else if c = textClue(r.Failure.Output, f); c == "" {
+		if c = fileClue(r.Failure.Output, f); c == "" && r.Status != "good-fails" {
+			c = clue(r.Failure.Output, f)
+		}
 	}
 	if c != "" {
 		p.f("\nA clue, not proven: %s\n", c)

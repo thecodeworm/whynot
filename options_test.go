@@ -21,6 +21,9 @@ func TestOptionClue(t *testing.T) {
 		"sed: s/a/b/: No such file or directory":                                                                                          "sed -i.bak",
 		"sed: 1: \"f.txt\n\": invalid command code f":                                                                                     "sed -i.bak",
 		"sed: can't read notes.txt: No such file or directory":                                                                            "",
+		"error: unknown option '--x'":                                                                                                     "the error does not say which program",
+		"error: unknown option `x'\nusage: git log\ngrep: invalid option -- 'Y'":                                                          "`grep` does not know",
+		"sh: read: line 0: illegal option -s":                                                                                             "`read`",
 		"the user chose an unknown option":                                                                                                "",
 		"cat: x: No such file or directory":                                                                                               "",
 	} {

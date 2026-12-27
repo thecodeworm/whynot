@@ -84,6 +84,19 @@ func TestSummaryClue(t *testing.T) {
 		{127, "x.sh: line 2: nosuchtool: command not found", "`nosuchtool` was not found"},
 		{127, "sh: 1: nosuchtool: not found", "`nosuchtool`"},
 		{1, "sh: 1: [[: not found", "bash syntax"},
+		{127, "sh: 1: mapfile: not found", "bash syntax"},
+		{127, "sh: 1: readarray: not found", "bash syntax"},
+		{127, "sh: 1: let: not found", "bash syntax"},
+		{127, "sh: line 0: typeset: not found", "bash syntax"},
+		{127, "sh: 1: popd: not found", "bash syntax"},
+		{2, "sh: 1: read: Illegal option -a", "bash syntax"},
+		{2, "sh: read: line 0: illegal option -a", "bash syntax"},
+		{2, "sh: 1: set: Illegal option -o pipefail", "bash syntax. Try `#!/bin/bash` as the first line of the script. If it is there already"},
+		{2, "tool: Illegal option -a", ""},
+		{127, "sh: 1: outlet: not found", "`outlet` was not found"},
+		{128, "git@github.com: Permission denied (publickey).", "SSH key"},
+		{255, "sam@host: Permission denied (publickey,password).", "SSH key"},
+		{255, "Host key verification failed.\r\nfatal: Could not read from remote repository.", "known_hosts"},
 		{127, "<img>nosuchtool: not found", "`nosuchtool`"}, // never more than a plain name
 		{1, "user 42: not found", ""},                       // not a missing program
 		{127, "ls: command not found", ""},                  // it is installed

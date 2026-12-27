@@ -34,10 +34,35 @@ func TestMissingClue(t *testing.T) {
 		"cat: real/file: No such file or directory":                                 "", // it is there after all
 		"cat: real/file/x: No such file or directory":                               "",
 		"cat: lo`gs/x: Permission denied":                                           "",
+		"main.c:1:10: fatal error: openssl/ssl.h: No such file or directory":        "", // a header, not a folder to make
+		"scp: backups/x: No such file or directory":                                 "", // on the other machine
+		"./job.sh: line 2: my logs/out.txt: No such file or directory":              "`my logs`",
+		"./job.sh: line 2: cd: my logs/x: No such file or directory":                "`my logs`",
+		"sh: 1: cannot create my logs/out.txt: Directory nonexistent":               "mkdir -p 'my logs'",
+		"tool: failed to open logs/x: No such file or directory":                    "`logs`",
+		"tool: something about my logs/x: No such file or directory":                "", // where does the path start?
+		"tar: logs/x.tar: Cannot open: No such file or directory":                   "`logs`",
 	} {
 		if got := missingClue(output, b.dir); (want == "") != (got == "") || !strings.Contains(got, want) {
 			t.Errorf("%q: got %q", output, got)
 		}
+	}
+}
+
+// After a cd, a relative path starts somewhere else.
+func TestPathsAfterCd(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write("data/x", "")
+	b.write("job.sh", "#!/bin/sh\ncd data\necho x > logs/out.txt\n")
+	if out, code := b.whynot(side{}, "cron", "--yes", "--", "./job.sh"); code != 3 || strings.Contains(out, "clue") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if out, _ := b.whynot(side{}, "cron", "--yes", "-c", "cd data; cat /no-such-folder/x"); !strings.Contains(out, "the folder `/no-such-folder` does not exist") {
+		t.Error(out)
+	}
+	if got := missingClue("cat: logs/x: No such file or directory", ""); got != "" {
+		t.Error(got)
 	}
 }
 

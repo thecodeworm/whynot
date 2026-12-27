@@ -23,7 +23,7 @@ func TestPlaces(t *testing.T) {
 				".nvm/versions/node/v24.1.0/bin/faketool": "#!/bin/sh\necho hi\n",
 				".bashrc": "# nvm\nexport NVM_DIR=\"$HOME/.nvm\"\n. \"$NVM_DIR/nvm.sh\"\n",
 				"job.sh":  "#!/bin/sh\nfaketool\n"},
-			side{env: []string{"PATH=/usr/bin:/bin:@/.nvm/versions/node/v24.1.0/bin"}},
+			side{env: []string{"SHELL=/bin/bash", "PATH=/usr/bin:/bin:@/.nvm/versions/node/v24.1.0/bin"}},
 			[]string{"cron", "--yes", "--", "./job.sh"}, 1,
 			[]string{"so `faketool` is not found", "(exit 127)", "PATH comes from ~/.bashrc line 2", "one version from nvm", "PATH=/usr/bin:/bin:@/.nvm"}},
 		{"cron: script reads a file next to it",
@@ -55,7 +55,7 @@ func TestPlaces(t *testing.T) {
 			map[string]string{".bashrc": "case $- in *i*) ;; *) return;; esac\nexport REPORT_REGION=eu-west-1\n", "job.sh": "#!/bin/sh\nset -u\necho \"$REPORT_REGION\"\n"},
 			side{env: []string{"SHELL=/bin/bash", "REPORT_REGION=eu-west-1"}},
 			[]string{"ssh", "--yes", "--", "./job.sh"}, 1,
-			[]string{"REPORT_REGION is not set where it fails", "comes from ~/.bashrc line 2. Only a terminal loads that file", "export REPORT_REGION=eu-west-1"}},
+			[]string{"REPORT_REGION is not set where it fails", "comes from ~/.bashrc line 2. A command over ssh does not get that far", "export REPORT_REGION=eu-west-1"}},
 		{"a yes/no question that nobody can answer",
 			map[string]string{"job.sh": "#!/bin/sh\nprintf 'Delete old backups? [y/N] '\nread -r a\n[ \"$a\" = y ]\n"},
 			side{tty: true},
@@ -155,6 +155,11 @@ func TestQuestions(t *testing.T) {
 	for s, want := range map[string]bool{
 		"Continue? [y/N] ": true, "Password:": true, "hi\r\nProceed (yes/no) ": true, "Overwrite?": true,
 		"done\n": false, "": false, "50%": false, "question?\n": false,
+		"Press any key to continue...": true, "Press [Enter] to continue…": true, "Hit enter when ready.": true,
+		"Press [ENTER] to continue or Ctrl-c to cancel.": true, "Press Ctrl+C to quit": false,
+		"Downloading...": false, "Compressing files...": false, "Entering directory": false, "Cache hit, reading...": false,
+		"\r[=====>    ]": false, "\rReceiving objects: (50%)": false, "\r[=========>": false, "Building: ": false, "\r5/9 [00:01<00:02, 3.1it/s]": false,
+		"Username for 'https://example.com': ": true, "Enter a name: ": true, "mysql> ": true, "Your choice [1]: ": true, "Password for sam: ": true,
 	} {
 		if asksQuestion(s) != want {
 			t.Errorf("%q: want %v", s, want)
@@ -167,10 +172,82 @@ func TestStartupFileNeverQuoted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(d, ".zshrc"), []byte("# FOO=no\nexport FOO=s3cret\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := whereSet(Factor{Kind: "env", Name: "FOO"}, d); got != "~/.zshrc line 2" {
+	good := Context{Env: map[string]string{"HOME": d, "SHELL": "/bin/zsh"}}
+	if got := whereSet(Factor{Kind: "env", Name: "FOO"}, good); got != "~/.zshrc line 2" {
 		t.Error(got)
 	}
-	if got := whereSet(Factor{Kind: "env", Name: "OO"}, d); got != "" {
+	if got := whereSet(Factor{Kind: "env", Name: "OO"}, good); got != "" {
 		t.Error("matched part of a name:", got)
+	}
+}
+
+func TestWhereVariablesComeFrom(t *testing.T) {
+	for _, c := range []struct {
+		shell string
+		files map[string]string
+		want  string
+	}{
+		{"/bin/zsh", map[string]string{".bashrc": "export REGION=us\n", ".zshrc": "\nexport REGION=eu\n"}, "~/.zshrc line 2"},
+		{"/bin/zsh", map[string]string{".bashrc": "export REGION=eu\n"}, ""}, // zsh never reads it
+		{"/bin/zsh", map[string]string{".zshenv": "export REGION=eu\n", ".zshrc": "export REGION=eu\n"}, ""},
+		{"/bin/bash", map[string]string{".bashrc": "REGION=eu ./other-job\n"}, ""}, // for one command
+		{"/bin/bash", map[string]string{".bashrc": "REGION=eu\n"}, ""},             // not exported
+		{"/bin/bash", map[string]string{".bashrc": "REGION=eu\nexport REGION\n"}, "~/.bashrc line 1"},
+		{"/bin/bash", map[string]string{".bashrc": "export REGION=us\nexport REGION=eu # here\n"}, "~/.bashrc line 2"},
+		{"/bin/bash", map[string]string{".bashrc": "export REGION=us\n"}, ""}, // so it comes from somewhere else
+		{"/bin/bash", map[string]string{".bashrc": "export REGION=eu\nunset REGION\n"}, ""},
+		{"/bin/bash", map[string]string{".bashrc": "work() {\n  export REGION=eu\n}\n"}, ""},
+		{"/bin/bash", map[string]string{".bashrc": "echo \"export REGION=eu\"\nexport MSG='set REGION=eu'\n"}, ""},
+		{"/bin/bash", map[string]string{".bashrc": "[ -n \"$A\" ] && export A=1 REGION=\"$(region)\"\n"}, "~/.bashrc line 1"},
+		{"/bin/bash", map[string]string{".profile": "export REGION=eu\n", ".bash_profile": ""}, ""}, // only one of them is read
+		{"/bin/bash", map[string]string{".profile": "export REGION=eu\n"}, "~/.profile line 1"},
+		{"/usr/bin/fish", map[string]string{".config/fish/config.fish": "set -gx REGION eu\n"}, "~/.config/fish/config.fish line 1"},
+		{"", map[string]string{".bashrc": "export REGION=eu\n"}, ""},
+	} {
+		b := newBox(t)
+		for n, body := range c.files {
+			b.write(n, body)
+		}
+		good := Context{Env: map[string]string{"HOME": b.dir, "SHELL": c.shell}}
+		if got := whereSet(Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, good); got != c.want {
+			t.Errorf("%s %q: got %q, want %q", c.shell, c.files, got, c.want)
+		}
+	}
+	b := newBox(t)
+	b.write(".zshrc", "alias x=/opt/tools/bin/x\nexport PATH=/usr/bin:$PATH\nexport PATH=\"$HOME/bin:$PATH\"\nexport PATH=/opt/tools/bin:$PATH\n")
+	good := Context{Env: map[string]string{"HOME": b.dir, "SHELL": "/bin/zsh"}}
+	for dir, want := range map[string]string{b.dir + "/bin": "~/.zshrc line 3", "/opt/tools/bin": "~/.zshrc line 4", "/opt/tools": "", "": ""} {
+		if got := whereSet(Factor{Kind: "env", Name: "PATH", Add: []string{dir}}, good); got != want {
+			t.Errorf("%s: got %q, want %q", dir, got, want)
+		}
+	}
+}
+
+func TestFolderOfOneVersion(t *testing.T) {
+	for dir, want := range map[string]string{
+		"/home/user1/.volta/bin":                           "",
+		"/home/user1/.volta/tools/image/node/20.0.0/bin":   "volta",
+		"/home/sam/.nvm/versions/node/v24.1.0/bin":         "nvm",
+		"/home/sam2/.pyenv/shims":                          "",
+		"/home/sam/.pyenv/versions/3.12.1/bin":             "pyenv",
+		"/run/user/1000/fnm_multishells/123_456/bin":       "",
+		"/home/sam/.local/share/mise/installs/go/1.26/bin": "mise",
+		"/opt/homebrew/opt/python@3.12/bin":                "",
+		"/srv/app2/bin":                                    "",
+	} {
+		if got := versionedBy(dir); got != want {
+			t.Errorf("%s: got %q, want %q", dir, got, want)
+		}
+	}
+}
+
+func TestEmptyTimeZoneIsUTC(t *testing.T) {
+	c := Context{Env: map[string]string{"TZ": ""}, Zone: "Asia/Dhaka"}
+	if got := c.zone(); got != "UTC" {
+		t.Errorf("TZ= : got %q", got)
+	}
+	delete(c.Env, "TZ")
+	if got := c.zone(); got != "Asia/Dhaka" {
+		t.Errorf("no TZ: got %q", got)
 	}
 }

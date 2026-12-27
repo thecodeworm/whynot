@@ -32,7 +32,7 @@ func TestLostProgram(t *testing.T) {
 }
 
 func TestNodeSpawnClue(t *testing.T) {
-	got := clue("Error: spawn faketool ENOENT")
+	got := clue("Error: spawn faketool ENOENT", failing{})
 	for _, want := range []string{"`faketool`", "working folder", "Node's ENOENT can mean"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("clue = %q, want it to contain %q", got, want)
@@ -46,7 +46,7 @@ func TestNodeSpawnClue(t *testing.T) {
 		"Error: ENOENT: no such file or directory, open 'x.txt'",
 		"Error: spawn /opt/app/run ENOENT",
 	} {
-		if got := clue(output); got != "" {
+		if got := clue(output, failing{code: 1}); got != "" {
 			t.Errorf("clue(%q) = %q, want no program clue", output, got)
 		}
 	}

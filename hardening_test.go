@@ -283,9 +283,11 @@ func TestPermissionClue(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(b.dir, "folder"), 0o700) })
 	cases := map[string]string{
-		"sh: ./script.sh: Permission denied": "`./script.sh` may not be run as a program",
-		"sh: nothing/x: Permission denied":   "",
-		"all good":                           "",
+		"sh: ./script.sh: Permission denied":             "`./script.sh` may not be run as a program",
+		"sh: nothing/x: Permission denied":               "",
+		"all good":                                       "",
+		"git@github.com: Permission denied (publickey).": "",
+		"scp: script.sh: Permission denied":              "",
 	}
 	if os.Geteuid() != 0 { // root may write anywhere
 		cases["sh: 1: cannot create locked: Permission denied"] = "the file `locked` is yours, but its permissions (400)"
@@ -295,11 +297,33 @@ func TestPermissionClue(t *testing.T) {
 		cases["zsh: permission denied: locked"] = "the file `locked`"
 		cases["sh: /etc/hosts: Permission denied"] = "the file `/etc/hosts` belongs to root, and this ran as "
 		cases["sh: /etc/new-file: Permission denied"] = "the folder `/etc` belongs to root"
+		cases["sh: 1: cannot create /etc/hosts: Permission denied"] = "the file `/etc/hosts` belongs to root, and this ran as "
+		cases["rm: cannot remove 'folder/x': Permission denied"] = "the folder `folder` is yours"
+		cases["chown: changing ownership of 'script.sh': Operation not permitted"] = "only root may give a file"
+		cases["chown: script.sh: Operation not permitted"] = "only root may give a file"
+		cases["date: cannot set date: Operation not permitted"] = "only root may set the clock"
+		cases["tool: script.sh: Operation not permitted"] = ""
 	}
 	for output, want := range cases {
-		if got := permissionClue(output, b.dir); (want == "") != (got == "") || !strings.Contains(got, want) {
+		if got := permissionClue(output, b.dir, 1); (want == "") != (got == "") || !strings.Contains(got, want) {
 			t.Errorf("%q: got %q", output, got)
 		}
+	}
+}
+
+// A program that nobody may run is not about who owns it.
+func TestNotAProgram(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a file of another account")
+	}
+	got := permissionClue("sh: 1: /etc/hosts: Permission denied", "/", 126)
+	if !strings.HasPrefix(got, "the file `/etc/hosts` may not be run as a program") || !strings.Contains(got, "It belongs to root, so this account cannot do that") || strings.Contains(got, "sudo") {
+		t.Error(got)
+	}
+	// Without the exit code it can be either, so both are named.
+	got = permissionClue("sh: 1: /etc/hosts: Permission denied", "/", 1)
+	if !strings.Contains(got, "may not change it") || !strings.Contains(got, "not set to run as a program") {
+		t.Error(got)
 	}
 }
 
@@ -325,7 +349,7 @@ func FuzzRecording(f *testing.F) {
 			g, _, factors, untested, unchecked := compare(here, s, "b", here.Context.Env, raw)
 			pr.list([2]string{"a", "b"}, factors, untested, unchecked)
 			for _, status := range []string{"found", "good-fails", "bad-passes", "bad-unusable", "needs-input", "flaky", "limit"} {
-				r := Report{Status: status, Causes: factors, Fixed: g, BadPlace: "cron", Cwd: "/", Failure: Result{Code: 1, Output: hideSecrets(output, g.Env)}}
+				r := Report{Status: status, Causes: factors, Fixed: g, BadPlace: "cron", Failed: g, Failure: Result{Code: 1, Output: hideSecrets(output, g.Env)}}
 				if status == "found" && len(factors) == 0 {
 					continue
 				}

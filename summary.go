@@ -147,37 +147,28 @@ func codeBlock(s string) string {
 	return fence + "text\n" + strings.TrimRight(s, "\n") + "\n" + fence + "\n"
 }
 
-// summaryClue is like clue, but only names a program that really is missing.
-// The names it repeats from the output are limited to letters, digits and _.+-
+// summaryClue finds the best clue in the output. The names it repeats from
+// there are limited to letters, digits and _.+-
 func summaryClue(code int, output string, c Context) string {
-	if s := errorClue(output); s != "" {
+	f := newFailing(c, code) // the output is all there is: not which script ran
+	if s := textClue(output, f); s != "" {
 		return s
 	}
-	if s := missingClue(output, c.Cwd); s != "" {
-		return s
-	}
-	if s := permissionClue(output, c.Cwd); s != "" {
-		return s
-	}
-	if bashOnly.MatchString(output) {
-		return "that error is what `sh` says about bash syntax. Try `#!/bin/bash` as the first line of the script."
-	}
-	for _, re := range notFound {
-		all := re.FindAllStringSubmatch(output, -1)
-		for i := len(all) - 1; i >= 0; i-- {
-			name, match := all[i][1], all[i][0]
-			sure := code == 127 || strings.Contains(match, "command not found") || strings.Contains(match, "executable file not found")
-			if _, err := lookPath(name, c.Env["PATH"], c.Cwd); !sure || err == nil {
-				continue
-			}
-			s := fmt.Sprintf("`%s` was not found. It may not be installed on this runner, or its folder is not in PATH.", name)
-			if a := setupAction[name]; a != "" {
-				s += fmt.Sprintf(" `%s` can install it.", a)
-			}
-			return s
+	if s := fileClue(output, f); s != "" {
+		if strings.Contains(s, "where the command started") {
+			s += " If the command uses cd first, look for it there instead."
 		}
+		return s
 	}
-	return ""
+	name := missingProgram(output, code, c)
+	if name == "" {
+		return ""
+	}
+	s := fmt.Sprintf("`%s` was not found. It may not be installed on this runner, or its folder is not in PATH.", name)
+	if a := setupAction[name]; a != "" {
+		s += fmt.Sprintf(" `%s` can install it.", a)
+	}
+	return s
 }
 
 // Variables that always differ between a person's computer and a runner.

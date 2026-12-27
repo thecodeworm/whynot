@@ -31,3 +31,22 @@ func sudoClue(output string) string {
 	}
 	return ""
 }
+
+var (
+	keyRefused  = regexp.MustCompile(`Permission denied \((?:[\w-]+,)*(?:publickey|password|keyboard-interactive)\b`)
+	hostUnknown = regexp.MustCompile(`Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED`)
+)
+
+// sshClue explains a login that failed. The words look like a file that this
+// account may not use, but there is no such file.
+func sshClue(output string) string {
+	switch {
+	case keyRefused.MatchString(output):
+		return "the server refused the login, so this account has no SSH key here that the server accepts. " +
+			"Cron and CI do not have the SSH agent from your terminal, so a key that only the agent holds, or one with a passphrase, does not work there."
+	case hostUnknown.MatchString(output):
+		return "ssh does not trust the server's host key: it is not in the `known_hosts` file of this account, or it has changed. " +
+			"In a terminal ssh would ask, but nobody can answer in cron or CI. Check the key, then add it to that file."
+	}
+	return ""
+}

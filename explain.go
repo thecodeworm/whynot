@@ -38,7 +38,7 @@ type Report struct {
 	BadPlace  string
 	Unchecked []string // hidden in both recordings, so never compared
 	Notes     []string // extra help that goes with the answer
-	Cwd       string   // where the run in Failure started
+	Failed    Context  // the setup that Failure comes from
 	Script    string   // the shell script, when it fails everywhere
 	Odd       []string // characters in it that a shell does not expect
 	Cut       *cronCut // set when cron would not run the whole command
@@ -326,7 +326,7 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 	// First prove both sides behave here the way they were recorded.
 	r := e.run(g)
 	if !r.passed() {
-		rep.Failure, rep.Cwd = r, g.Cwd
+		rep.Failure, rep.Failed = r, g
 		if !r.TimedOut {
 			rep.Script, rep.Odd = checkScript(g)
 		}
@@ -335,7 +335,7 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 		}
 		return end("good-fails", r.Problem)
 	}
-	rep.Failure, rep.Cwd = e.run(b), b.Cwd
+	rep.Failure, rep.Failed = e.run(b), b
 	if rep.Failure.passed() {
 		return end("bad-passes", "")
 	}
@@ -364,7 +364,7 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 		return end("flaky", "")
 	}
 	rep.Causes, rep.Fixed = causes, fixed
-	rep.Notes = notes(causes, rep.Failure, fixed, good.Host == host)
+	rep.Notes = notes(causes, rep.Failure, g, bad.Place, good.Host == host)
 	return end("found", "")
 }
 
