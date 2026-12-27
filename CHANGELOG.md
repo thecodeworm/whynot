@@ -26,6 +26,10 @@ a minor version may change how commands behave.
 - `--json` and saved recordings write invisible and control characters as `\u202e`,
   so that printing them cannot change your terminal or the text around them.
 
+### Changed
+- Releases are published only after their files are signed and checked, and versions
+  such as v1.0.0-rc.1 are marked as prereleases.
+
 ### Fixed
 - `whynot record` runs `./job.sh` by that name, not by its full path. A script that
   looks at `$0` could pass or fail only because of whynot.
@@ -41,6 +45,15 @@ a minor version may change how commands behave.
 - Text that is not UTF-8 is kept exactly in recordings, so the answer is right. It is
   in a new `raw` field. A fix says when it cannot show a value in full.
 - `whynot diff`, `explain` and `summary` refuse a named pipe. They waited forever.
+- The GitHub Action no longer changes your own variables. One named `version`, `run`,
+  `tmp` or `setup` could reach your command with another value. Exported shell
+  options are kept too.
+- The action's `whynot-path` can be a relative path together with
+  `working-directory`.
+- The action's report starts on its own line when your command left an unfinished
+  line in the job summary.
+- A terminal title that is never finished no longer hides the rest of the output in
+  the report.
 - `whynot` recognizes Node `spawn` errors with `ENOENT` without assuming that
   the program is missing; the working folder may be the cause too. Thanks to
   @Lazorisnotgood, in #79.
