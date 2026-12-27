@@ -21,6 +21,20 @@ func TestSummaryOutputCannotEscape(t *testing.T) {
 	}
 }
 
+// A title that is never finished must not hide the lines after it.
+func TestSummaryTitles(t *testing.T) {
+	for _, tc := range []struct{ output, want string }{
+		{"\x1b]0;building\nerror: disk full\npassword=swordfish99\n", "error: disk full|password=[hidden]"},
+		{"\x1b]0;building\r\nerror: disk full\r\n", "error: disk full"},
+		{"\x1b]0;building\x07one\n\x1b]0;done\x1b\\two\n", "one|two"},
+		{"a \x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ b\n", "a link b"},
+	} {
+		if got := strings.Join(outputTail(tc.output, nil), "|"); got != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.output, got, tc.want)
+		}
+	}
+}
+
 func TestSummaryHidesSecrets(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)

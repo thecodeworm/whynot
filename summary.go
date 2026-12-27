@@ -114,7 +114,8 @@ func summary(code int, output string, here Snapshot, there *Snapshot, setupBad b
 	return b.String() + "\n"
 }
 
-var ansi = regexp.MustCompile("\x1b(\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(\x07|\x1b\\\\)?)")
+// Colors and titles. A title that is never finished ends with its line.
+var ansi = regexp.MustCompile("\x1b(\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b\r\n]*(\x07|\x1b\\\\)?)")
 
 // outputTail returns the last lines of the output, safe to show again.
 func outputTail(output string, env map[string]string) []string {
