@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -253,7 +254,11 @@ func cmdRecord(args []string) int {
 	}
 	record(&s)
 	code := s.ExitCode
-	if c := s.Context.command(); hideSecrets(c, s.Context.Env) != c {
+	c := ansi.ReplaceAllString(s.Context.command(), "")
+	if *script != "" { // --token "$TOKEN" only names one
+		c = reference.ReplaceAllString(c, "true")
+	}
+	if hideSecrets(c, s.Context.Env) != c {
 		fmt.Fprintln(os.Stderr, "whynot: careful, the command itself looks like it holds a secret, and it is saved as typed")
 	}
 	s.redact()
@@ -270,6 +275,8 @@ func cmdRecord(args []string) int {
 	fmt.Fprintf(os.Stderr, "whynot: %s, recorded in %s\n", word, path)
 	return code
 }
+
+var reference = regexp.MustCompile(`"?\$(\w+|\{\w+\})"?`)
 
 type explainFlags struct {
 	yes, list bool

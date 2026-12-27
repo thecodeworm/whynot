@@ -114,12 +114,8 @@ func summary(code int, output string, here Snapshot, there *Snapshot, setupBad b
 	return b.String() + "\n"
 }
 
-// Colors and titles. A title that is never finished ends with its line.
-var ansi = regexp.MustCompile("\x1b(\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b\r\n]*(\x07|\x1b\\\\)?)")
-
 // outputTail returns the last lines of the output, safe to show again.
 func outputTail(output string, env map[string]string) []string {
-	output = ansi.ReplaceAllString(output, "")
 	output = strings.ReplaceAll(strings.ReplaceAll(output, "\r\n", "\n"), "\r", "\n")
 	var out []string
 	for _, l := range strings.Split(hideSecrets(output, env), "\n") {
@@ -200,6 +196,7 @@ func setupDiff(there, here Snapshot, output string) string {
 		fmt.Fprintf(&rows, "%s %s %s%s\n", pad(clean(name, 40), 20), pad(clean(was, 70), 28), clean(is, 70), note)
 	}
 
+	secret := secretVars(g.Env, b.Env)
 	names := map[string]bool{}
 	for k := range g.Env {
 		names[k] = true
@@ -233,12 +230,12 @@ func setupDiff(there, here Snapshot, output string) string {
 			continue // the same, or a hidden value that cannot be compared
 		}
 		if len(k) >= 3 && words[k] {
-			f := Factor{Kind: "env", Name: k}
+			f := Factor{Kind: "env", Name: k, Hidden: secret[k]}
 			value := func(v string, ok bool) string {
 				if !ok {
 					return "not set"
 				}
-				if len(v) > longestValue && !isSecret(k, v) {
+				if len(v) > longestValue && !secret[k] {
 					return "set (too long to show)"
 				}
 				return f.show(&v)

@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 var secretName = regexp.MustCompile(`(?i)(secret|token|passw|passphrase|credential|cookie|api_?key|access_?key|private|authorization|bearer|webhook|auth_config|conn(ection)?_str|(^|_)(key|auth|pat|dsn|pass|jwt|otp|sig|signature|salt)$|_pwd$)`)
 
 var secretValue = regexp.MustCompile(strings.Join([]string{
+	`[\w.-]+:[^\s@]+@(tcp|unix)\(`,               // the same for a MySQL driver
 	`://[^/\s@]*:[^/\s@]+@`, `://[^/\s@:]{20,}@`, // a password or token in a URL
 	`\bgh[pousr]_\w{16,}`, `github_pat_\w+`, `\bglpat-[\w-]+`,
 	`\bsk-[\w-]{16,}`, `\b[rs]k_(live|test)_\w+`, `\bwhsec_\w+`,
@@ -20,22 +24,306 @@ var secretValue = regexp.MustCompile(strings.Join([]string{
 }, "|"))
 
 var (
-	assignment = regexp.MustCompile(`(?i)((password|passwd|secret|token|api_?key|access_?key)["']?\s*[=:]\s*)\S{6,}`)
-	authHeader = regexp.MustCompile(`(?i)(authorization["']?\s*[=:]\s*["']?)(bearer |basic |token )?\s*\S+`)
-	keyStart   = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY`)
-	keyEnd     = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY`)
+	keyStart = regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY`)
+	keyEnd   = regexp.MustCompile(`-----END [A-Z ]*PRIVATE KEY`)
+
+	// A name that has a secret after it, and what stands between them. The
+	// second group needs a = sign, because its words are common in messages.
+	secretField = regexp.MustCompile(`(?i)(?:(authorization|cookies?|passwords?|passwd|passphrase|secret|token|` +
+		`(?:api|access|auth|account|private|secret|signing|subscription|encryption|functions|master|shared)[-_ ]?key(?:[-_]id)?)` +
+		`(\\*["']?\s*(?:=>|:=|==?|:)\s*)|((?:\b|_)(?:pwd|pass|sig)|credentials?|signature)(\\*["']?\s*=\s*))`)
+	secretOption = regexp.MustCompile(`(?i)(?:^|[\s"'=(])--?[\w-]*(?:password|passwd|passphrase|token|secret|cookie|(?:api|access|auth|private)[-_]?key)\s+`)
+	basicAuth    = regexp.MustCompile(`(?i)\bbasic\s+([\w+/-]{4,}={0,2})`)
+
+	// What ends a value that has spaces in it, such as "port=" or "-x".
+	nextField = regexp.MustCompile(`^(--?[A-Za-z]|[|&;<>]|[\w.-]+=)`)
+
+	// Errors about a program or a file whose name ends in a word like "token".
+	aboutName = regexp.MustCompile(`^(?:line )?\d{1,5}: |^\S+: bad interpreter\b|^error while loading shared libraries: |` +
+		`(?i:^(?:illegal|invalid|unrecognized|unknown|bad) option(?: --)? ['"‘` + "`" + `]?[\w-]+['"’]?$)`)
 )
 
 const hiddenLine = "[a line that looks like it holds a secret is hidden]"
 
-func isSecret(name, value string) bool {
-	return secretName.MatchString(name) || secretValue.MatchString(value)
+// Words of ordinary error messages. "API_TOKEN: parameter not set" and
+// "get-token: command not found" hold no secret, and the answer needs them.
+var messageWords = wordSet(`a an and any are argument arguments as at bad be been binary busy by can can't cannot command connection could
+	couldn't denied device did didn't directory do does doesn't don't empty end environment errno error executable exec exist exists expected
+	expired failed file files for format found given has have if in incorrect input instead invalid is isn't it library line long loop malformed
+	many may mismatch must name need needed needs no not null of on only open operation option or out parameter path $path permission
+	permitted please program provide provided read readonly read-only refused required requires rejected resource revoked set
+	short should such symbolic system temporarily text the this timed to too unable unavailable unbound undefined unexpected unset unauthorized
+	unknown use used valid value variable was wasn't when with write wrong you your`)
+
+// One word that says there is no secret here.
+var notSecret = wordSet(`true false yes no on off null none nil 0 1 empty missing required invalid expired unset undefined unauthorized denied`)
+
+func wordSet(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		m[w] = true
+	}
+	return m
 }
+
+// isMessage says if text after a name is an error about it, not its value.
+func isMessage(s string) bool {
+	if aboutName.MatchString(s) {
+		return true
+	}
+	words, known := strings.Fields(strings.ToLower(s)), 0
+	for _, w := range words {
+		w = strings.Trim(w, "[]().,;:!?'\"`‘’")
+		if len(words) == 1 {
+			return notSecret[w]
+		}
+		switch {
+		case messageWords[w] || notSecret[w]:
+			known++
+		case len(w) > 3 || strings.Trim(w, "0123456789") != "":
+			return false
+		}
+	}
+	return known >= 2
+}
+
+// span is where a secret stands in a line. many means it can be several
+// values, as in a cookie.
+type span struct {
+	from, to int
+	many     bool
+}
+
+// secretSpans finds the secrets that a line gives a name, like "password=x".
+func secretSpans(l string) []span {
+	var out []span
+	for pos := 0; pos < len(l); {
+		m := secretField.FindStringSubmatchIndex(l[pos:])
+		if m == nil {
+			break
+		}
+		group := 2
+		if m[2] < 0 {
+			group = 6
+		}
+		name := strings.ToLower(l[pos+m[group] : pos+m[group+1]])
+		sep := strings.TrimSpace(l[pos+m[group+2] : pos+m[group+3]])
+		start := pos + m[1]
+		pos = start
+		if to := valueEnd(l, start, name, sep); to > start {
+			out = append(out, span{start, to, strings.HasPrefix(name, "auth") || strings.HasPrefix(name, "cookie")})
+			pos = to
+		}
+	}
+	for pos := 0; pos < len(l); {
+		m := secretOption.FindStringIndex(l[pos:])
+		if m == nil {
+			break
+		}
+		start := pos + m[1]
+		pos = start
+		value := l[start:lineEnd(l, start)]
+		to := quotedEnd(value)
+		if to == 0 {
+			to = wordEnd(value)
+			w := strings.ToLower(strings.Trim(value[:to], ".,;:!?)]'\""))
+			if w == "" || messageWords[w] || notSecret[w] || strings.ContainsRune("-|&;<>", rune(value[0])) {
+				continue
+			}
+		}
+		out = append(out, span{start, start + to, false})
+		pos = start + to
+	}
+	for _, m := range basicAuth.FindAllStringSubmatchIndex(l, -1) {
+		text := strings.NewReplacer("-", "+", "_", "/", "=", "").Replace(l[m[2]:m[3]])
+		if b, err := base64.RawStdEncoding.DecodeString(text); err == nil && bytes.Contains(b, []byte(":")) {
+			out = append(out, span{m[2], m[3], false})
+		}
+	}
+	return out
+}
+
+// valueEnd finds the end of the value that starts at start, or returns 0 if it
+// is not a secret. When in doubt it takes more: half a secret is still a leak,
+// and GitHub cannot mask it any more.
+func valueEnd(l string, start int, name, sep string) int {
+	value := l[start:lineEnd(l, start)]
+	if rest, ok := strings.CutPrefix(value, "[hidden]"); ok && endsWord(rest) {
+		return 0 // done before
+	}
+	if value == "" || (strings.HasSuffix(sep, ":") && value[0] == ':') { // token::parse is code
+		return 0
+	}
+	if n := quotedEnd(value); n > 0 {
+		if strings.Trim(value[:n], `\"'`) == "" {
+			return 0
+		}
+		return start + n
+	}
+	if strings.HasSuffix(name, "pwd") && value[0] == '/' {
+		return 0 // the current folder
+	}
+	n := len(value)
+	if !strings.HasSuffix(sep, ":") && !strings.HasPrefix(name, "auth") {
+		n = wordEnd(value)
+		inURL := strings.LastIndexAny(l[:start], "?&") > strings.LastIndexAny(l[:start], " \t\"'")
+		if spaces := strings.Contains(name, "pass") || strings.Contains(name, "secret") || strings.Contains(name, "cookie") || name == "pwd"; spaces && !inURL {
+			for n < len(value) {
+				rest := strings.TrimLeft(value[n:], " \t\r")
+				if nextField.MatchString(rest) {
+					break
+				}
+				n = len(value) - len(rest) + wordEnd(rest)
+			}
+		}
+		if isMessage(value[:n]) && !strings.ContainsAny(value[:n], " \t") {
+			return 0
+		}
+	} else if isMessage(value) {
+		return 0
+	}
+	return start + n
+}
+
+// lineEnd is where the text around start ends: at the quote that was open
+// there, as in -H 'Cookie: x', or at the end of the line.
+func lineEnd(l string, start int) int {
+	var open byte
+	for i := 0; i < start; i++ {
+		switch c := l[i]; {
+		case c == '\\':
+			i++
+		case open != 0:
+			if c == open {
+				open = 0
+			}
+		case (c == '"' || c == '\'') && (i == 0 || strings.IndexByte(" \t=([{,:;$", l[i-1]) >= 0):
+			open = c
+		}
+	}
+	end := max(start, len(strings.TrimRight(l, " \t\r")))
+	for i := start; open != 0 && i < end; i++ {
+		if l[i] == '\\' {
+			i++
+		} else if l[i] == open && endsWord(l[i+1:]) {
+			return i
+		}
+	}
+	return end
+}
+
+// quotedEnd is the length of the quoted text that s starts with, or 0.
+func quotedEnd(s string) int {
+	n := len(s) - len(strings.TrimLeft(s, `\`))
+	if n == len(s) || (s[n] != '"' && s[n] != '\'') {
+		return 0
+	}
+	quote := s[:n+1] // it can be \" when it is inside other quotes
+	for i := len(quote); i < len(s); i++ {
+		if strings.HasPrefix(s[i:], quote) {
+			i += len(quote)
+			if !endsWord(s[i:]) {
+				i += wordEnd(s[i:])
+			}
+			return i
+		}
+		if s[i] == '\\' {
+			i++
+		}
+	}
+	return len(s)
+}
+
+func endsWord(s string) bool {
+	return s == "" || strings.IndexByte(" \t\r,;)}]&|:<>\"'`\\", s[0]) >= 0
+}
+
+func wordEnd(s string) int {
+	if i := strings.IndexAny(s, " \t\r\n\f\v"); i >= 0 {
+		return i
+	}
+	return len(s)
+}
+
+func isSecret(name, value string) bool {
+	return secretName.MatchString(name) || secretValue.MatchString(value) || len(secretsIn(value)) > 0
+}
+
+// secretsIn returns the secrets inside a longer text, without the rest of it.
+func secretsIn(text string) []string {
+	var out []string
+	for _, l := range strings.Split(text, "\n") {
+		for _, s := range secretSpans(l) {
+			v := strings.Trim(l[s.from:s.to], "\\\"' \t\r")
+			out = append(out, v)
+			if s.many {
+				for _, w := range strings.FieldsFunc(v, func(r rune) bool { return strings.ContainsRune(" \t;,=\"'", r) }) {
+					if len(w) >= 8 {
+						out = append(out, w)
+					}
+				}
+			} else if i := strings.IndexAny(v, " \t;&,\"'"); i > 0 {
+				out = append(out, v[:i])
+			}
+		}
+		for _, m := range secretValue.FindAllString(l, -1) {
+			if login, ok := strings.CutPrefix(m, "://"); ok {
+				login = strings.TrimSuffix(login, "@")
+				if _, password, ok := strings.Cut(login, ":"); ok {
+					login = password
+				}
+				out = append(out, login)
+			} else if f := strings.Fields(m); len(f) == 2 && strings.EqualFold(f[0], "bearer") {
+				out = append(out, f[1])
+			}
+		}
+	}
+	return out
+}
+
+// secretsOf returns every text that must not be shown, because one of these
+// sets of variables holds it as a secret.
+func secretsOf(envs ...map[string]string) []string {
+	var out []string
+	for _, env := range envs {
+		for k, v := range env {
+			if v != hiddenValue && isSecret(k, v) {
+				out = append(append(out, strings.Split(v, "\n")...), secretsIn(v)...)
+			}
+		}
+	}
+	return out
+}
+
+var unusualText = regexp.MustCompile(`[0-9]|[a-z][A-Z]|[^\w./:,-]`)
 
 // looksRandom tells a real secret from a word like "production", which other
 // variables can hold too.
 func looksRandom(v string) bool {
-	return len(v) >= 8 && strings.ContainsAny(v, "0123456789") && !strings.HasPrefix(v, "/")
+	return len(v) >= 8 && unusualText.MatchString(v) && !strings.HasPrefix(v, "/")
+}
+
+// secretVars names the variables that hold a secret or a copy of one.
+func secretVars(envs ...map[string]string) map[string]bool {
+	var values []string
+	for _, v := range secretsOf(envs...) {
+		if v = strings.TrimSpace(v); looksRandom(v) {
+			values = append(values, v)
+		}
+	}
+	out := map[string]bool{}
+	for _, env := range envs {
+		for k, v := range env {
+			hide := isSecret(k, v)
+			for _, s := range values {
+				hide = hide || (k != "PATH" && k != "HOME" && strings.Contains(v, s))
+			}
+			if hide {
+				out[k] = true
+			}
+		}
+	}
+	return out
 }
 
 // redact takes out secret-looking variables, others that hold a copy of one,
@@ -43,54 +331,40 @@ func looksRandom(v string) bool {
 func (s *Snapshot) redact() {
 	s.Redacted = nil
 	s.Context = s.Context.clone()
-	secrets := map[string]string{}
-	for k, v := range s.Context.Env {
-		if isSecret(k, v) {
-			secrets[k] = v
-		}
-	}
-	copies := map[string]string{}
-	for k, v := range s.Context.Env {
-		if _, ok := secrets[k]; ok || k == "PATH" || k == "HOME" {
-			continue
-		}
-		for _, secret := range secrets {
-			if looksRandom(secret) && strings.Contains(v, secret) {
-				copies[k] = v
-			}
-		}
-	}
-	s.Stderr = hideSecrets(s.Stderr, secrets)
-	for _, m := range []map[string]string{secrets, copies} {
-		for k := range m {
-			s.Redacted = append(s.Redacted, k)
-			delete(s.Context.Env, k)
-		}
+	s.Stderr = hideSecrets(s.Stderr, s.Context.Env)
+	for k := range secretVars(s.Context.Env) {
+		s.Redacted = append(s.Redacted, k)
+		delete(s.Context.Env, k)
 	}
 	sort.Strings(s.Redacted)
 }
 
-// hideSecrets makes a command's output safe to save or show again. env is the
-// environment the command had.
-func hideSecrets(output string, env map[string]string) string {
+// Color codes, titles and other instructions to a terminal. A title that is
+// never finished ends with its line.
+var ansi = regexp.MustCompile("(?:\x1b\\[|\u009b)[0-?]*[ -/]*[@-~]|\x1b[\\]PX^_][^\x07\x1b\r\n]*(?:\x07|\x1b\\\\)?|\x1b[ -/]*[0-~]")
+
+// hideSecrets makes a command's output safe to save or show again. envs are
+// the variables the command had.
+func hideSecrets(output string, envs ...map[string]string) string {
+	return hideText(output, secretsOf(envs...))
+}
+
+// hideText hides these texts, and anything else that looks like a secret.
+func hideText(output string, texts []string) string {
+	// A color in the middle of a secret must not keep it from being found.
+	output = ansi.ReplaceAllString(output, "")
 	var values []string
-	for k, v := range env {
-		if isSecret(k, v) {
-			for _, part := range strings.Split(v, "\n") {
-				if part = strings.TrimSpace(part); len(part) >= 4 && part != hiddenValue {
-					values = append(values, part)
-				}
-			}
+	for _, v := range texts {
+		if v = strings.TrimSpace(ansi.ReplaceAllString(v, "")); len(v) < 4 {
+			continue
+		}
+		values = append(values, v)
+		if !utf8.ValidString(v) { // saved output has these in place of odd bytes
+			values = append(values, strings.ToValidUTF8(v, "?"), string([]rune(v)))
 		}
 	}
 	// Longest first, so one secret inside another does not leave the rest.
 	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
-	// Hide the whole word around a secret. It can be part of a longer one that
-	// GitHub would mask, but only if all of it is there.
-	var secrets []*regexp.Regexp
-	for _, v := range values {
-		secrets = append(secrets, regexp.MustCompile(`\S*`+regexp.QuoteMeta(v)+`\S*`))
-	}
 
 	var out []string
 	inKey := false
@@ -111,15 +385,44 @@ func hideSecrets(output string, env map[string]string) string {
 		if secretValue.MatchString(l) {
 			l = hiddenLine
 		}
-		for _, re := range secrets {
-			l = re.ReplaceAllLiteralString(l, "[hidden]")
+		spans := secretSpans(l)
+		for _, v := range values {
+			spans = append(spans, wordsWith(l, v)...)
 		}
-		// "get-token: command not found" names a program, not a token.
-		if !strings.Contains(l, "not found") {
-			l = assignment.ReplaceAllString(l, "${1}[hidden]")
-		}
-		l = authHeader.ReplaceAllString(l, "${1}${2}[hidden]")
-		out = append(out, l)
+		out = append(out, cutSpans(l, spans))
 	}
 	return strings.Join(out, "\n")
+}
+
+// wordsWith finds a secret, and the whole word around it. It can be part of a
+// longer one that GitHub would mask, but only if all of it is there.
+func wordsWith(l, secret string) []span {
+	var out []span
+	for pos := 0; ; {
+		i := strings.Index(l[pos:], secret)
+		if i < 0 {
+			return out
+		}
+		from, to := pos+i, pos+i+len(secret)
+		from = strings.LastIndexAny(l[:from], " \t\r\f\v") + 1
+		to += wordEnd(l[to:])
+		out = append(out, span{from, to, false})
+		pos = to
+	}
+}
+
+func cutSpans(l string, spans []span) string {
+	if len(spans) == 0 {
+		return l
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].from < spans[j].from })
+	var b strings.Builder
+	end := 0
+	for i, s := range spans {
+		if i == 0 || s.from > end {
+			b.WriteString(l[end:s.from] + "[hidden]")
+		}
+		end = max(end, s.to)
+	}
+	return b.String() + l[end:]
 }

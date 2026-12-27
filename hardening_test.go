@@ -83,6 +83,9 @@ func TestSecretsInErrorsAreNotSaved(t *testing.T) {
 	if out, _ := b.whynot(side{}, "record", "-o", "x.json", "--", "true", "plain", "words"); strings.Contains(out, "careful") {
 		t.Error("warned about nothing")
 	}
+	if out, _ := b.whynot(side{}, "record", "-o", "x.json", "-c", `true --token "$TOKEN" password=${PW}`); strings.Contains(out, "careful") {
+		t.Error("warned about the name of a variable")
+	}
 	var half tail
 	_, _ = half.Write([]byte("start-of-a-secret" + strings.Repeat("x", tailSize-4) + "\nlast\n"))
 	if half.String() != "last\n" {

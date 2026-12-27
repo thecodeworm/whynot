@@ -143,6 +143,7 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 		sorted = append(sorted, k)
 	}
 	sort.Strings(sorted)
+	secret := secretVars(g.Env, b.Env)
 	for _, k := range sorted {
 		var gv, bv *string
 		if v, ok := g.Env[k]; ok {
@@ -172,7 +173,7 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 				continue
 			}
 		}
-		hidden := has(good.Redacted, k) || has(bad.Redacted, k)
+		hidden := secret[k] || has(good.Redacted, k) || has(bad.Redacted, k)
 		factors = append(factors, Factor{Kind: "env", Name: k, Good: gv, Bad: bv, Hidden: hidden, apply: func(c *Context) {
 			if gv == nil {
 				delete(c.Env, k)
@@ -307,7 +308,12 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 	end := func(status, detail string) Report {
 		rep.Runs = e.runs
 		rep.Status, rep.Detail = status, detail
-		rep.Failure.Output = hideSecrets(hideSecrets(rep.Failure.Output, g.Env), b.Env)
+		// What was typed can be a password, and a terminal shows it again.
+		private := secretsOf(g.Env, b.Env)
+		for _, typed := range e.input {
+			private = append(private, strings.Split(typed, "\n")...)
+		}
+		rep.Failure.Output = hideText(rep.Failure.Output, private)
 		if e.stopped != "" {
 			rep.Status = e.stopped
 		}

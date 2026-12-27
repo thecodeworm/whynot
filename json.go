@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"os"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // The JSON output. Fields may be added, but existing ones keep their meaning.
@@ -56,8 +59,27 @@ func printJSON(v any) int {
 	if err != nil {
 		return fail("%v", err)
 	}
-	fmt.Fprintln(os.Stdout, string(b))
+	fmt.Fprintln(os.Stdout, string(escapeUnseen(b)))
 	return 0
+}
+
+// escapeUnseen writes characters that control a terminal, or that change how
+// text around them looks, as \u202e. They mean the same in JSON, and cannot do
+// anything when someone prints the file.
+func escapeUnseen(b []byte) []byte {
+	var out []byte
+	for _, r := range string(b) {
+		switch {
+		case r != 0x7f && (r < 0x80 || r > 0x9f) && !unicode.Is(unicode.Cf, r):
+			out = utf8.AppendRune(out, r)
+		case r > 0xffff:
+			hi, lo := utf16.EncodeRune(r)
+			out = fmt.Appendf(out, `\u%04x\u%04x`, hi, lo)
+		default:
+			out = fmt.Appendf(out, `\u%04x`, r)
+		}
+	}
+	return out
 }
 
 // list turns a missing list into [], which is easier to use than null.
