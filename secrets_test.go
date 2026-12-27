@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSecretThatIsNotUTF8(t *testing.T) {
@@ -72,6 +73,10 @@ func TestSecretsInsideValues(t *testing.T) {
 		"https://x.example/hook?sig=abc123":       true,
 		"Cookie: sid=1":                           true,
 		"production":                              false,
+		"/srv/secret:/run/secret":                 false,
+		"-v /srv/token:/run/token":                false,
+		"/run/password:hunter2":                   true,
+		"/run/password:/hunter2":                  true,
 		"password=":                               false,
 		"token=true":                              false,
 		"basic authentication":                    false,
@@ -120,6 +125,56 @@ func TestHideSecrets(t *testing.T) {
 		"password=abc123 \fxyz":                                   "password=" + h, // this once took forever
 		"cannot log in with pa55word":                             "cannot log in with " + h,
 		"token: line three was abc":                               "token: " + h,
+
+		// A quoted name after a name.
+		"bad token: 'token': 'hunter2xyz'":              "bad token: " + h,
+		"curl -H 'cookie: 'token': 'hunter2xyz'":        "curl -H 'cookie: " + h + "': " + h,
+		"bad token: 'x-auth': 'hunter2xyz'":             "bad token: " + h,
+		"token='token': 'hunter2xyz'":                   "token=" + h,
+		`{"error":"bad token: \"token\": \"hunter2\""}`: `{"error":"bad token: ` + h + `"}`,
+		`password: "abc": not found`:                    "password: " + h + ": not found",
+		`{"token": 12345, "msg": "all good"}`:           `{"token": ` + h + `, "msg": "all good"}`,
+
+		// Nearly an error message, but not all of it is one.
+		"token: hunter2: command not found":                      "token: " + h,
+		"password: hunter: not found":                            "password: " + h,
+		"get-secret: hunter2: command not found":                 "get-secret: " + h,
+		"db-password: qwerty: permission denied":                 "db-password: " + h,
+		"db-password: wrong value: qwerty":                       "db-password: " + h,
+		"x-auth-token: qwerty: command not found":                "x-auth-token: " + h,
+		"password: qwerty open: permission denied":               "password: " + h,
+		"password: 123 is invalid":                               "password: " + h,
+		"password: 1234: hunter2":                                "password: " + h,
+		"token: exec: hunter2":                                   "token: " + h,
+		`token: exec: "x" hunter2: not found`:                    "token: " + h,
+		"password: open sesame":                                  "password: " + h,
+		"secret: open '/x/y' hunter2: permission denied":         "secret: " + h,
+		"secret: /hunter2: permission denied":                    "secret: " + h,
+		`fetch token: Get "https://x.example/?key=abc12": EOF`:   `fetch token: Get "https://x.example/?key=` + h + `": EOF`,
+		`fetch token: Get "https://x.example/?token=abc12": EOF`: `fetch token: Get "https://x.example/?token=` + h + `": EOF`,
+		`{"token": null, "password": "hunter2"}`:                 `{"token": null, "password": ` + h + `}`,
+		"/run/password:hunter2":                                  "/run/password:" + h,
+		"/run/password:/hunter2":                                 "/run/password:" + h,
+		"tool --token 'abc', x":                                  "tool --token " + h + ", x",
+
+		// Errors after such a name, as Go and shells write them.
+		`fetch token: exec: "gcloud": executable file not found in $PATH`:                                         "",
+		`level=error msg="fetch token: exec: \"gcloud\": executable file not found in $PATH"`:                     "",
+		"load private key: open /etc/ssl/app/key.pem: permission denied":                                          "",
+		"load private key: /etc/ssl/app/key.pem: Permission denied":                                               "",
+		"read secret: failed to open file './conf/app.key': No such file or directory":                            "",
+		`fetch token: Get "https://auth.example.com/token": dial tcp: lookup auth.example.com: no such host`:      "",
+		`fetch token: Post "https://x.example/token?scope=a": dial tcp 10.0.0.1:443: connect: connection refused`: "",
+		`get token: Get "https://x.example/t": dial tcp: lookup x.example on 127.0.0.11:53: server misbehaving`:   "",
+		`get token: Get "https://x.example/t": context deadline exceeded`:                                         "",
+		"get-secret: jq: command not found":                                                                       "",
+		"./reset-password: python3: command not found":                                                            "",
+		"get-token:3: command not found: jq":                                                                      "",
+		"get-token: 3: API_URL: parameter not set":                                                                "",
+		`get-token: 3: Syntax error: "(" unexpected`:                                                              "",
+		`{"token": null, "msg":"faketool: command not found"}`:                                                    "",
+		"{'token': None, 'msg': 'faketool: command not found'}":                                                   "",
+		"PATH=/opt/1Password:/usr/bin faketool: not found":                                                        "",
 
 		// Errors about something with such a name. The answer needs these.
 		"get-token: command not found":                                  "",
@@ -184,5 +239,40 @@ func TestJSONHasNoUnseenCharacters(t *testing.T) {
 	var d jsonDifferences
 	if err := json.Unmarshal([]byte(out), &d); err != nil || len(d.Differences) != 1 || *d.Differences[0].Works != odd {
 		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// A folder can have a name like the ones that come before a secret.
+func TestFoldersAreNotSecrets(t *testing.T) {
+	t.Parallel()
+	for _, kv := range []string{
+		"PATH=/opt/1Password:/usr/bin:/bin", "PATH=/opt/token:rel/bin:/usr/bin:/bin", "PYTHONPATH=/srv/secret:lib", "CLASSPATH=/srv/token:app.jar",
+		"XDG_DATA_DIRS=/opt/cookies:/usr/share", "MANPATH=/opt/My Password:/usr/share/man", "GOPATH=/x/api-key:/y",
+	} {
+		b := newBox(t)
+		if _, code := b.whynot(side{env: []string{kv}}, "env", "-o", "r.json"); code != 0 {
+			t.Fatal(code)
+		}
+		s, err := loadFile(b.dir + "/r.json")
+		k, v, _ := strings.Cut(kv, "=")
+		if err != nil || s.Context.Env[k] != v {
+			t.Errorf("%s: saved as %q, hidden %v, %v", kv, s.Context.Env[k], s.Redacted, err)
+		}
+	}
+	for _, kv := range []string{"HOOK_PATH=/hook?token=hunter2", "DB_PATH=/x/password:hunter2", "APP_PATH=password: a/b", "X_DIRS=//me:pw@x:/y password=a"} {
+		if k, v, _ := strings.Cut(kv, "="); !isSecret(k, v) {
+			t.Errorf("%s is not hidden", kv)
+		}
+	}
+}
+
+// Output can be anything, also one very long line full of these.
+func TestHidingIsFast(t *testing.T) {
+	for _, part := range []string{"password: ", "password=a ", "token: open /a/b: ", "get-token: a: ", `\"password\": `, `password="a`, "secret=a \f", "--token x ", "'token: "} {
+		start := time.Now()
+		hideSecrets(strings.Repeat(part, outputBytes/len(part)), map[string]string{"API_TOKEN": "aaaa"})
+		if took := time.Since(start); took > 5*time.Second {
+			t.Errorf("%q: took %s", part, took)
+		}
 	}
 }

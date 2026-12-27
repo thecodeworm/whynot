@@ -31,7 +31,7 @@ var (
 	// second group needs a = sign, because its words are common in messages.
 	secretField = regexp.MustCompile(`(?i)(?:(authorization|cookies?|passwords?|passwd|passphrase|secret|token|` +
 		`(?:api|access|auth|account|private|secret|signing|subscription|encryption|functions|master|shared)[-_ ]?key(?:[-_]id)?)` +
-		`(\\*["']?\s*(?:=>|:=|==?|:)\s*)|((?:\b|_)(?:pwd|pass|sig)|credentials?|signature)(\\*["']?\s*=\s*))`)
+		`(\\*["']?\s*(?:=>|:=|==?|:)\s*)|((?:\b|_)(?:pwd|pass|sig)|[?&](?:key|code)|credentials?|signature)(\\*["']?\s*=\s*))`)
 	secretOption = regexp.MustCompile(`(?i)(?:^|[\s"'=(])--?[\w-]*(?:password|passwd|passphrase|token|secret|cookie|(?:api|access|auth|private)[-_]?key)\s+`)
 	basicAuth    = regexp.MustCompile(`(?i)\bbasic\s+([\w+/-]{4,}={0,2})`)
 
@@ -39,20 +39,41 @@ var (
 	nextField = regexp.MustCompile(`^(--?[A-Za-z]|[|&;<>]|[\w.-]+=)`)
 
 	// Errors about a program or a file whose name ends in a word like "token".
-	aboutName = regexp.MustCompile(`^(?:line )?\d{1,5}: |^\S+: bad interpreter\b|^error while loading shared libraries: |` +
+	aboutName = regexp.MustCompile(`^line \d{1,5}: |^/\S*: bad interpreter\b|^error while loading shared libraries: |` +
 		`(?i:^(?:illegal|invalid|unrecognized|unknown|bad) option(?: --)? ['"‘` + "`" + `]?[\w-]+['"’]?$)`)
+	numbered = regexp.MustCompile(`^\d{1,4}: `) // dash and zsh give the line like this
+
+	// The parts of an error such as "open /x/key.pem: permission denied". Each
+	// has to match in full: anything else could be the secret.
+	errorPart = regexp.MustCompile(`^(?:` + strings.Join([]string{
+		`(?:(?:cannot|can't|could not|couldn't|failed to|unable to) )?(?:open|stat|lstat|read|write|mkdir|create|remove|unlink|rename|readlink|chdir|chmod|access|exec|fork/exec|load|find)(?: file)?(?: ` + somePath + `)?`,
+		somePath,
+		`(?i:get|head|post|put|patch|delete) "https?://[^\s"@]*"`,
+		`dial (?:tcp|udp|unix)[46]?(?: [\w.:/\[\]%-]+)?`, `lookup [\w.-]+(?: on [\w.:\[\]-]+)?`,
+		`(?:proxy)?connect(?: tcp)?`, `(?:read|write) (?:tcp|udp)[46]? [\d.:\[\]a-f>-]+`, `tls|x509|ssl`,
+		`[A-Z][A-Za-z]*(?:Error|Exception)`, `exit status \d+`,
+	}, "|") + `)$`)
+	quotedName = regexp.MustCompile(`^["'][\w./+-]+["']$`)
+	// Names that people give programs and settings, and never a value with
+	// digits in it, but for a few well-known programs.
+	someName = regexp.MustCompile(`^(?:[a-z][a-z_.+-]*|(?:python|pip)[23](?:\.\d+)?|[A-Z][A-Z_]*)$`)
+	jsonWord = regexp.MustCompile(`^(?:null|true|false|None|True|False)\s*(?:[,}\]]|$)`)
+	number   = regexp.MustCompile(`^-?[\d.]+\s*[,}\]]`)
 )
+
+// A path with at least one more slash in it, or that starts with a dot.
+const somePath = `['"]?(?:/[\w.@-]+(?:/[\w.@-]+)+|\.{1,2}/[\w./@-]+)['"]?`
 
 const hiddenLine = "[a line that looks like it holds a secret is hidden]"
 
 // Words of ordinary error messages. "API_TOKEN: parameter not set" and
 // "get-token: command not found" hold no secret, and the answer needs them.
-var messageWords = wordSet(`a an and any are argument arguments as at bad be been binary busy by can can't cannot command connection could
-	couldn't denied device did didn't directory do does doesn't don't empty end environment errno error executable exec exist exists expected
-	expired failed file files for format found given has have if in incorrect input instead invalid is isn't it library line long loop malformed
-	many may mismatch must name need needed needs no not null of on only open operation option or out parameter path $path permission
-	permitted please program provide provided read readonly read-only refused required requires rejected resource revoked set
-	short should such symbolic system temporarily text the this timed to too unable unavailable unbound undefined unexpected unset unauthorized
+var messageWords = wordSet(`a an and any are argument arguments as at authority bad be been binary busy by can can't cannot certificate command connection context could
+	couldn't deadline denied device did didn't directory do does doesn't don't empty end environment eof errno error exceeded executable exec exist exists expected
+	expired failed file files for format found given handshake has have host if in incorrect input instead invalid is isn't it library line long loop malformed
+	many may misbehaving mismatch must name need needed needs network no not null of on only open operation option or out parameter path $path permission
+	permitted please program provide provided read readonly read-only refused required requires rejected resource revoked route server set
+	short should signed such symbolic system temporarily text the this timed to too unable unavailable unbound undefined unexpected unreachable unset unauthorized
 	unknown use used valid value variable was wasn't when with write wrong you your`)
 
 // One word that says there is no secret here.
@@ -66,26 +87,74 @@ func wordSet(s string) map[string]bool {
 	return m
 }
 
+// plainWords counts the words of s that error messages use, or returns 0 if it
+// has any other word.
+func plainWords(s string) int {
+	known, before := 0, ""
+	for _, w := range strings.Fields(strings.ToLower(s)) {
+		w = strings.Trim(w, "[]().,;:!?'\"`‘’")
+		switch {
+		case messageWords[w] || notSecret[w] || w == "i/o":
+			known++
+		case len(w) > 3 || strings.Trim(w, "0123456789") != "" || (before != "errno" && before != "line"):
+			return 0
+		}
+		before = w
+	}
+	return known
+}
+
 // isMessage says if text after a name is an error about it, not its value.
-func isMessage(s string) bool {
+// inName is set when the name is the end of a longer one, like get-token.
+func isMessage(s string, inName bool) bool {
+	if len(s) > longestLine {
+		return false
+	}
+	s = strings.ReplaceAll(s, `\"`, `"`) // errors get quoted again in logs
 	if aboutName.MatchString(s) {
 		return true
 	}
-	words, known := strings.Fields(strings.ToLower(s)), 0
-	for _, w := range words {
-		w = strings.Trim(w, "[]().,;:!?'\"`‘’")
-		if len(words) == 1 {
-			return notSecret[w]
+	if !strings.Contains(s, " ") {
+		return notSecret[strings.ToLower(strings.Trim(s, "[]().,;:!?'\"`‘’"))]
+	}
+	// Which errors can be about the name of a program or a variable.
+	named := nothing
+	if inName {
+		named = missingProgram
+	}
+	if n := numbered.FindString(s); n != "" {
+		s, named = s[len(n):], shellSays
+		if bashOnly.MatchString(s) || strings.HasPrefix(s, "Syntax error: ") {
+			return true
 		}
-		switch {
-		case messageWords[w] || notSecret[w]:
-			known++
-		case len(w) > 3 || strings.Trim(w, "0123456789") != "":
+	}
+	parts := strings.Split(s, ": ")
+	last := parts[len(parts)-1]
+	if len(parts) > 1 && plainWords(last) < 2 {
+		if before := parts[len(parts)-2]; aPath.MatchString(last) || (named.MatchString(before) && someName.MatchString(last)) {
+			parts = parts[:len(parts)-1] // "command not found: jq", as zsh says it
+			last = before
+		}
+	}
+	if n := plainWords(last); n == 0 || (n == 1 && len(parts) == 1) {
+		return false
+	}
+	for i, p := range parts[:len(parts)-1] {
+		afterExec := i > 0 && strings.HasSuffix(parts[i-1], "exec")
+		if !errorPart.MatchString(p) && plainWords(p) == 0 && !(named.MatchString(last) && someName.MatchString(p)) && !(afterExec && quotedName.MatchString(p)) {
 			return false
 		}
 	}
-	return known >= 2
+	return true
 }
+
+var (
+	aPath          = regexp.MustCompile("^" + somePath + "$")
+	nothing        = regexp.MustCompile(`^$`)
+	missingProgram = regexp.MustCompile(`(?i)^(?:command not found|no such file or directory)$`)
+	shellSays      = regexp.MustCompile(`(?i)^(?:(?:command )?not found|no such file or directory|permission denied|is a directory|` +
+		`parameter (?:null or )?not set|unbound variable)$`)
+)
 
 // span is where a secret stands in a line. many means it can be several
 // values, as in a cookie.
@@ -111,8 +180,12 @@ func secretSpans(l string) []span {
 		start := pos + m[1]
 		pos = start
 		if to := valueEnd(l, start, name, sep); to > start {
+			// Go on inside it: what looks like the value can be another name,
+			// with a value that ends later.
 			out = append(out, span{start, to, strings.HasPrefix(name, "auth") || strings.HasPrefix(name, "cookie")})
-			pos = to
+			if to >= len(strings.TrimRight(l, blanks)) {
+				break // nothing is left to hide
+			}
 		}
 	}
 	for pos := 0; pos < len(l); {
@@ -123,6 +196,9 @@ func secretSpans(l string) []span {
 		start := pos + m[1]
 		pos = start
 		value := l[start:lineEnd(l, start)]
+		if rest, ok := strings.CutPrefix(value, "[hidden]"); ok && endsWord(rest) {
+			continue // done before
+		}
 		to := quotedEnd(value)
 		if to == 0 {
 			to = wordEnd(value)
@@ -154,11 +230,29 @@ func valueEnd(l string, start int, name, sep string) int {
 	if value == "" || (strings.HasSuffix(sep, ":") && value[0] == ':') { // token::parse is code
 		return 0
 	}
+	inName := partOfName(l[:start], name)
 	if n := quotedEnd(value); n > 0 {
 		if strings.Trim(value[:n], `\"'`) == "" {
 			return 0
 		}
+		// In "bad token: 'x': 'y'" it is a name, and what follows is the value.
+		if after := strings.TrimLeft(value[n:], " \t"); after != "" && strings.IndexByte(":=", after[0]) >= 0 {
+			if after = strings.TrimLeft(after, ":=> \t"); after != "" && !isMessage(after, false) {
+				return start + len(value)
+			}
+		}
 		return start + n
+	}
+	if strings.HasSuffix(sep, ":") {
+		if jsonWord.MatchString(value) {
+			return 0
+		}
+		if n := number.FindString(value); n != "" && len(sep) > 1 { // "pin": 1234, "x": ...
+			return start + len(strings.TrimRight(n, " \t,}]"))
+		}
+		if inPathList(l[:start], sep, value) {
+			return 0
+		}
 	}
 	if strings.HasSuffix(name, "pwd") && value[0] == '/' {
 		return 0 // the current folder
@@ -176,14 +270,34 @@ func valueEnd(l string, start int, name, sep string) int {
 				n = len(value) - len(rest) + wordEnd(rest)
 			}
 		}
-		if isMessage(value[:n]) && !strings.ContainsAny(value[:n], " \t") {
+		if notSecret[strings.ToLower(strings.Trim(value[:n], "().,;:!?"))] {
 			return 0
 		}
-	} else if isMessage(value) {
+	} else if isMessage(value, inName) {
 		return 0
 	}
 	return start + n
 }
+
+// partOfName says if name, the last one in s, is the end of a program's name,
+// like get-token or ./token, and not of a header like X-Auth-Token.
+func partOfName(s, name string) bool {
+	i := strings.LastIndex(strings.ToLower(s), name)
+	if i < 1 || strings.IndexByte("-_/.", s[i-1]) < 0 || strings.HasPrefix(name, "auth") || strings.HasPrefix(name, "cookie") {
+		return false
+	}
+	word := strings.ToLower(s[strings.LastIndexAny(s[:i], " \t\"'")+1 : i])
+	return !strings.HasPrefix(word, "x-") && word == s[i-len(word):i]
+}
+
+// inPathList says if a colon only separates folders, as in PATH=/opt/token:/bin.
+func inPathList(before, sep, value string) bool {
+	folder := strings.TrimSuffix(before[strings.LastIndexAny(before[:len(before)-1], ": \t=,\"'")+1:], ":")
+	return sep == ":" && before[len(before)-1] == ':' && strings.HasPrefix(folder, "/") && knownFolder.MatchString(value)
+}
+
+// A secret can start with a slash too, so only folders that everyone has count.
+var knownFolder = regexp.MustCompile(`^(?:~/|\$HOME\b|/(?:app|bin|data|etc|home|lib(?:64)?|mnt|nix|opt|private|proc|root|run|sbin|srv|tmp|usr|var|Applications|Library|System|Users|Volumes)(?:[/:\s]|$))`)
 
 // lineEnd is where the text around start ends: at the quote that was open
 // there, as in -H 'Cookie: x', or at the end of the line.
@@ -247,8 +361,28 @@ func wordEnd(s string) int {
 	return len(s)
 }
 
+// Variables that hold a list of folders. A folder can have a name like token.
+var pathList = regexp.MustCompile(`(?i)(path|dirs)$`)
+
+var oneFolder = regexp.MustCompile(`^(?:[^:\n]*[/.~$][^:\n]*|[A-Za-z_-]*)$`)
+
+func foldersOnly(value string) bool {
+	for _, d := range strings.Split(value, ":") {
+		if strings.HasPrefix(d, " ") || !oneFolder.MatchString(d) {
+			return false
+		}
+	}
+	return strings.Contains(value, "/")
+}
+
 func isSecret(name, value string) bool {
-	return secretName.MatchString(name) || secretValue.MatchString(value) || len(secretsIn(value)) > 0
+	if secretName.MatchString(name) || secretValue.MatchString(value) {
+		return true
+	}
+	if pathList.MatchString(name) && foldersOnly(value) {
+		value = strings.ReplaceAll(value, ":", "\n") // look at each folder by itself
+	}
+	return len(secretsIn(value)) > 0
 }
 
 // secretsIn returns the secrets inside a longer text, without the rest of it.
