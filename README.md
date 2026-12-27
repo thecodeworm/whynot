@@ -211,7 +211,8 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   Ctrl-C. If a script ignores another signal first, as with `trap '' PIPE`, the
   command gets it back.
 - **End everything a test run starts, on a Mac.** A program that moves to its own
-  session, as daemons do, keeps running after the test. On Linux whynot ends it.
+  session, as daemons do, keeps running after the test. On Linux whynot ends it, unless
+  whynot was started by `exec` from a script with other programs in the background.
 - **Run on Windows.**
 
 ## In scripts

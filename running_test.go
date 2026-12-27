@@ -217,3 +217,26 @@ func TestSetsidDoesNotSurvive(t *testing.T) {
 		}
 	}
 }
+
+// "sleep 9 & exec whynot" makes whynot the parent of a program that is not its
+// own, and that program can start others while whynot works.
+func TestEarlierProgramsSurvive(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write("job.sh", "#!/bin/sh\ni=0; while [ ! -s late ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done\nsleep 0.2\n")
+	cmd := exec.Command("/bin/sh", "-c", `sleep 300 & echo $! > early
+		(sleep 1; (sleep 300 & echo $! > late.new; mv late.new late)) &
+		exec "$0" cron --yes -- "$1"`, self, b.dir+"/job.sh")
+	cmd.Dir, cmd.Env = b.dir, []string{"WHYNOT_TEST_MAIN=1", "HOME=" + b.dir, "PATH=/usr/bin:/bin", "X=1"}
+	if err := cmd.Run(); err != nil {
+		t.Error(err)
+	}
+	for _, f := range []string{"early", "late"} {
+		pid, _ := os.ReadFile(b.dir + "/" + f)
+		if len(pid) == 0 || !running(string(pid)) {
+			t.Errorf("whynot ended the %s program", f)
+			continue
+		}
+		_ = exec.Command("kill", strings.TrimSpace(string(pid))).Run()
+	}
+}
