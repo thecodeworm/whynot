@@ -96,6 +96,7 @@ says so, or labels it a clue.
 | `main.go` | commands and options |
 | `snapshot.go` | recording a setup, hiding secrets, saving |
 | `run.go` | running a command in a recreated setup |
+| `orphans_linux.go`, `orphans_other.go` | ending programs that a test run leaves behind |
 | `explain.go` | comparing setups and finding the smallest cause |
 | `places.go` | what cron, CI and ssh look like |
 | `notes.go`, `report.go`, `json.go` | explaining the answer |

@@ -409,8 +409,24 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 			return 2
 		}
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	// The test runs have their own session, so nothing else ends them when the
+	// terminal closes. Leave alone what is ignored, as with nohup.
+	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	sig := make(chan os.Signal, 1)
+	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT} {
+		if !signal.Ignored(s) {
+			signal.Notify(sig, s)
+		}
+	}
+	defer signal.Stop(sig)
+	go func() {
+		select {
+		case <-sig:
+			stop()
+		case <-ctx.Done():
+		}
+	}()
 	e := &experiment{ctx: ctx, timeout: x.timeout, maxRuns: x.maxRuns, input: x.input}
 	if term.IsTerminal(2) {
 		e.progress = func(n int) { fmt.Fprintf(os.Stderr, "\rtest run %d...", n) }

@@ -49,13 +49,22 @@ func (t *tail) String() string {
 	return string(bytes.ToValidUTF8(b, []byte("?")))
 }
 
+// executable says if this account may run a file. Its permissions alone do not
+// tell: they can allow it for the owner only.
 func executable(p string) bool {
 	st, err := os.Stat(p)
-	return err == nil && !st.IsDir() && st.Mode()&0o111 != 0
+	return err == nil && !st.IsDir() && st.Mode()&0o111 != 0 && syscall.Access(p, canRun) == nil
 }
 
 // lookPath finds a program the way a shell in that context would.
 func lookPath(name, path, cwd string) (string, error) {
+	_, full, err := findProgram(name, path, cwd)
+	return full, err
+}
+
+// findProgram also returns the path a shell would run it by. A script sees that
+// one as $0, so "./job.sh" must not turn into a full path.
+func findProgram(name, path, cwd string) (typed, full string, err error) {
 	abs := func(p string) string {
 		if filepath.IsAbs(p) {
 			return p
@@ -65,19 +74,31 @@ func lookPath(name, path, cwd string) (string, error) {
 	if strings.Contains(name, "/") {
 		p := abs(name)
 		if _, err := os.Stat(p); err != nil {
-			return "", fmt.Errorf("%s: No such file or directory", name)
+			return "", "", fmt.Errorf("%s: No such file or directory", name)
 		}
 		if !executable(p) {
-			return "", fmt.Errorf("%s: Permission denied", name)
+			return "", "", fmt.Errorf("%s: Permission denied", name)
 		}
-		return p, nil
+		return name, p, nil
 	}
+	denied := false
 	for _, d := range strings.Split(path, ":") {
-		if p := filepath.Join(abs(d), name); executable(p) {
-			return p, nil
+		if d == "" {
+			d = "."
+		}
+		typed := strings.TrimSuffix(d, "/") + "/" + name
+		p := abs(typed)
+		if executable(p) {
+			return typed, p, nil
+		}
+		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+			denied = true
 		}
 	}
-	return "", fmt.Errorf("%s: command not found", name)
+	if denied {
+		return "", "", fmt.Errorf("%s: Permission denied", name)
+	}
+	return "", "", fmt.Errorf("%s: command not found", name)
 }
 
 func (c Context) argv() []string {
@@ -91,15 +112,24 @@ func (c Context) argv() []string {
 	return []string{sh, "-c", c.Script}
 }
 
+// resolve returns the full path of the program a command runs.
 func resolve(c Context) (string, error) {
+	_, full, err := program(c)
+	return full, err
+}
+
+func program(c Context) (typed, full string, err error) {
 	if !c.hasCommand() {
-		return "", errors.New("there is no command")
+		return "", "", errors.New("there is no command")
 	}
-	return lookPath(c.argv()[0], c.Env["PATH"], c.Cwd)
+	return findProgram(c.argv()[0], c.Env["PATH"], c.Cwd)
 }
 
 func startCode(err error) int {
-	if strings.Contains(err.Error(), "ermission denied") {
+	// Shells say 127 when nothing is there, and 126 when it is but cannot run.
+	var start *os.PathError
+	if errors.Is(err, errBinary) || strings.Contains(err.Error(), "ermission denied") ||
+		(errors.As(err, &start) && !errors.Is(err, os.ErrNotExist)) {
 		return 126
 	}
 	return 127
@@ -132,12 +162,36 @@ func (c Context) plainScriptShell() string {
 	return "/bin/sh"
 }
 
+var errBinary = errors.New("cannot run this program: it is damaged, or made for another kind of machine")
+
+// isBinary tells a program from a script with no #! line, the way shells do: a
+// script has no zero byte in its first line.
+func isBinary(path string) bool {
+	f, err := openRegular(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, 256)
+	n, _ := io.ReadFull(f, b)
+	first, _, _ := bytes.Cut(b[:n], []byte("\n"))
+	return bytes.IndexByte(first, 0) >= 0
+}
+
+// startCmd starts the command. path is how a shell would run it: it can be
+// relative to the folder the command starts in.
 func startCmd(c Context, build func(path string, args []string) *exec.Cmd, path string) (*exec.Cmd, error) {
 	args := c.argv()
 	cmd := build(path, args)
 	err := cmd.Start()
 	if errors.Is(err, syscall.ENOEXEC) {
+		if full, err := resolve(c); err == nil && isBinary(full) {
+			return cmd, fmt.Errorf("%s: %w", args[0], errBinary)
+		}
 		sh := c.plainScriptShell()
+		if strings.HasPrefix(path, "-") { // not an option for the shell
+			path = "./" + path
+		}
 		cmd = build(sh, append([]string{filepath.Base(sh), path}, args[1:]...))
 		err = cmd.Start()
 	}
@@ -198,7 +252,7 @@ func copyErr(errTail *tail) (*os.File, func(), error) {
 // returns what happened.
 func record(s *Snapshot) {
 	start := time.Now()
-	path, err := resolve(s.Context)
+	path, _, err := program(s.Context)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		s.ExitCode, s.Stderr = startCode(err), err.Error()
@@ -227,10 +281,11 @@ func record(s *Snapshot) {
 	defer signal.Stop(sig)
 	// In a terminal, Ctrl-C and Ctrl-\ already reach the command. Without one,
 	// as when a CI job is cancelled, only whynot gets the signal.
-	keyboard := false
+	var keys *keyboard
 	if tty, err := os.Open("/dev/tty"); err == nil {
-		keyboard = true
 		tty.Close()
+		keys = watchKeyboard()
+		defer keys.stop()
 	}
 	cmd, err := startCmd(s.Context, build, path)
 	if err != nil {
@@ -239,14 +294,16 @@ func record(s *Snapshot) {
 		s.ExitCode, s.Stderr = startCode(err), err.Error()
 		return
 	}
-	done := make(chan struct{})
+	done, idle := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer close(idle)
 		for {
 			select {
 			case x := <-sig:
-				if !keyboard || (x != syscall.SIGINT && x != syscall.SIGQUIT) {
-					_ = cmd.Process.Signal(x)
+				if (x == syscall.SIGINT || x == syscall.SIGQUIT) && keys != nil && keys.sent() {
+					continue
 				}
+				_ = cmd.Process.Signal(x)
 			case <-done:
 				return
 			}
@@ -254,9 +311,68 @@ func record(s *Snapshot) {
 	}()
 	s.ExitCode = exitCode(cmd.Wait())
 	close(done)
+	<-idle
 	finish()
 	s.DurationMS = time.Since(start).Milliseconds()
 	s.Stderr = errTail.String()
+}
+
+// keyboard tells Ctrl-C, which a terminal sends to every program in front, from
+// a signal that something sent to whynot alone. The signal itself does not say,
+// so a small program waits next to whynot: a key ends it too.
+type keyboard struct {
+	in    *os.File
+	ended chan struct{}
+}
+
+func watchKeyboard() *keyboard {
+	k := &keyboard{}
+	k.start()
+	return k
+}
+
+func (k *keyboard) start() {
+	k.in, k.ended = nil, nil
+	r, w, err := os.Pipe()
+	if err != nil {
+		return
+	}
+	defer r.Close()
+	cmd := exec.Command("/bin/sh", "-c", "ulimit -c 0; exec cat") // Ctrl-\ would leave a core file
+	cmd.Dir, cmd.Env, cmd.Stdin = "/", []string{"PATH=/usr/bin:/bin"}, r
+	if cmd.Start() != nil {
+		w.Close()
+		return
+	}
+	ended := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(ended)
+	}()
+	k.in, k.ended = w, ended
+}
+
+// sent says if the signal that just came was a key. If it cannot tell, it says
+// yes, because a command that gets Ctrl-C twice may not clean up.
+func (k *keyboard) sent() bool {
+	if k.in == nil {
+		return true
+	}
+	select {
+	case <-k.ended:
+		k.in.Close()
+		k.start() // for the next key
+		return true
+	case <-time.After(500 * time.Millisecond):
+		return false
+	}
+}
+
+func (k *keyboard) stop() {
+	if k.in != nil {
+		k.in.Close()
+		<-k.ended
+	}
 }
 
 // Result is the outcome of one experiment.
@@ -272,7 +388,7 @@ func (r Result) passed() bool { return r.Code == 0 && !r.TimedOut && r.Problem =
 // replay runs the command in a recreated context, with its output captured.
 // Any input is typed into the terminal, for commands that ask questions.
 func replay(parent context.Context, c Context, timeout time.Duration, input []string) Result {
-	path, err := resolve(c)
+	path, _, err := program(c)
 	if err != nil {
 		return Result{Code: startCode(err), Output: err.Error()}
 	}
@@ -326,6 +442,7 @@ func replay(parent context.Context, c Context, timeout time.Duration, input []st
 		}
 		return Result{Code: 1, Problem: err.Error()}
 	}
+	adoptOrphans()
 	cmd, err := startCmd(c, build, path)
 	restore()
 	if slave != nil {
@@ -356,11 +473,13 @@ func replay(parent context.Context, c Context, timeout time.Duration, input []st
 	case <-parent.Done():
 		r.Problem = "stopped"
 	}
-	// The command has its own process group, so this also ends anything it left behind.
+	// The command has its own process group, so this also ends what it left
+	// behind, except for programs that left the group, as setsid and daemons do.
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	if r.TimedOut || r.Problem != "" {
 		err = <-waited
 	}
+	endOrphans()
 	select {
 	case <-drained:
 	case <-time.After(300 * time.Millisecond):
