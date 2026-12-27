@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -212,7 +213,7 @@ The GitHub Action uses it.`,
 Shows recordings, newest first.`,
 	"clean": `whynot clean
 
-Deletes every recording in ~/.whynot.`,
+Deletes every recording in ~/.whynot, also damaged ones.`,
 	"completion": `whynot completion bash|zsh|fish
 
 Prints tab completion for your shell. For example, in ~/.zshrc after compinit:
@@ -395,12 +396,19 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 		}
 		// Show all of it. A recording can come from someone else, and the end of
 		// a long command matters as much as the start.
-		fmt.Fprintf(os.Stderr, "This will run your command many times (often 10 to 40):\n\n  %s\n\n", clean(good.Context.command(), 1<<20))
+		fmt.Fprintf(os.Stderr, "This will run your command many times (often 10 to 40):\n\n%s\n", everyLine(good.Context.command()))
 		if c := bad.Context.command(); c != good.Context.command() {
-			fmt.Fprintf(os.Stderr, "and, from the failing recording:\n\n  %s\n\n", clean(c, 1<<20))
+			fmt.Fprintf(os.Stderr, "and, from the failing recording:\n\n%s\n", everyLine(c))
 		}
 		if good.Host != host || bad.Host != host {
 			fmt.Fprint(os.Stderr, "One recording is from another machine. Only go on if you trust it.\n\n")
+		}
+		if good.fromFile || bad.fromFile {
+			g, b, _, _, _ := compare(good, bad, host, now, false)
+			if w := alsoRuns(now, g, b); len(w) > 0 {
+				fmt.Fprintf(os.Stderr, "The recordings also set these, which can run other code. Only go on if you trust them:\n\n%s\n",
+					everyLine(strings.Join(w, "\n")))
+			}
 		}
 		fmt.Fprint(os.Stderr, "Is that safe? [y/N] ")
 		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
@@ -450,6 +458,84 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 	return 3
 }
 
+// everyLine shows text as it is, line by line. If a line break looked like a
+// space, a second command could pass for part of a comment.
+func everyLine(s string) string {
+	var b strings.Builder
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	for _, l := range lines {
+		b.WriteString("  " + clean(l, 1<<20) + "\n")
+	}
+	if len(lines) > 20 {
+		fmt.Fprintf(&b, "\n  (%d lines. Scroll up to see them all.)\n", len(lines))
+	}
+	return b.String()
+}
+
+// Variables that make a shell, the system or a common program run more code
+// than the command itself.
+var runsCode = regexp.MustCompile(`^(BASH_ENV|ENV|SHELLOPTS|BASHOPTS|BASH_FUNC_.*|PROMPT_COMMAND|PS4|IFS|ZDOTDIR|HOME|XDG_CONFIG_HOME|` +
+	`LD_.*|DYLD_.*|GCONV_PATH|PERL5.*|PYTHON(PATH|HOME|STARTUP|WARNINGS|BREAKPOINT)|NODE_(OPTIONS|PATH)|RUBY(OPT|LIB)|` +
+	`(_JAVA|JDK_JAVA|JAVA_TOOL)_OPTIONS|GIT_(CONFIG|SSH|EXEC|EXTERNAL|PROXY|EDITOR|PAGER|ASKPASS|SEQUENCE).*|SSH_ASKPASS|EDITOR|VISUAL|PAGER|LESS(OPEN|CLOSE))$`)
+
+// alsoRuns lists what else in these setups decides which code runs, if it is
+// not the same in this shell.
+func alsoRuns(now map[string]string, setups ...Context) []string {
+	var out []string
+	add := func(s string) {
+		if !has(out, s) {
+			out = append(out, s)
+		}
+	}
+	cwd, _ := os.Getwd()
+	for _, c := range setups {
+		names := make([]string, 0, len(c.Env))
+		for k := range c.Env {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		secret := secretVars(c.Env)
+		for _, k := range names {
+			v := c.Env[k]
+			if was, ok := now[k]; (ok && was == v) || v == "" || v == hiddenValue {
+				continue
+			}
+			switch {
+			case k == "PATH":
+				for _, d := range strings.Split(v, ":") {
+					if st, err := os.Stat(d); d != "" && filepath.IsAbs(d) && (err != nil || !st.IsDir()) {
+						continue // nothing can run from there
+					}
+					if !has(strings.Split(now[k], ":"), d) {
+						add("programs from the folder " + shellQuote(orDot(d)))
+					}
+				}
+			case runsCode.MatchString(k), k == "SHELL" && !usualShell(v):
+				if secret[k] {
+					v = "(hidden)"
+				}
+				add(k + "=" + strings.ReplaceAll(v, "\n", " "))
+			}
+		}
+		if c.Cwd != cwd && c.Script == "" && strings.Contains(c.Argv[0], "/") && !filepath.IsAbs(c.Argv[0]) {
+			add("the command is started in " + shellQuote(c.Cwd))
+		}
+	}
+	return out
+}
+
+func orDot(dir string) string {
+	if dir == "" {
+		return "."
+	}
+	return dir
+}
+
+func usualShell(path string) bool {
+	return has([]string{"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"}, filepath.Dir(path)) &&
+		(has(shells, filepath.Base(path)) || filepath.Base(path) == "fish")
+}
+
 func cmdList(args []string) int {
 	fs := newFlags("list")
 	asJSON := fs.Bool("json", false, "")
@@ -486,9 +572,17 @@ func cmdClean() int {
 	}
 	n := 0
 	for _, f := range recordings(d) {
-		// Only delete files that really are recordings.
-		if _, err := loadFile(f); err == nil && os.Remove(f) == nil {
+		// Only delete files that really are recordings, or that have a name only
+		// whynot gives. One that is damaged can still hold something private.
+		_, err := loadFile(f)
+		if (err == nil || ownName(filepath.Base(f))) && os.Remove(f) == nil {
 			n++
+		}
+	}
+	halves, _ := os.ReadDir(d)
+	for _, e := range halves { // left when whynot was stopped while saving
+		if e.Type().IsRegular() && ownName(e.Name()) {
+			_ = os.Remove(filepath.Join(d, e.Name()))
 		}
 	}
 	fmt.Printf("Deleted %d recordings.\n", n)

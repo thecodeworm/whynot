@@ -50,6 +50,9 @@ func clean(s string, limit int) string {
 	return string(r)
 }
 
+// What a shell takes as the name of a variable.
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
 var plainWord = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
 
 func shellQuote(s string) string {
@@ -220,52 +223,27 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 	secret := f.Kind == "env" && (f.Hidden || value == hiddenValue || isSecret(f.Name, value))
 	switch f.Kind {
 	case "env":
-		if f.Good == nil {
-			return "unset " + f.Name + "   (before the command)"
-		}
 		if secret {
 			value = "<your value>"
 		}
-		value = clean(value, 2000)
-		switch place {
-		case "cron":
-			return fmt.Sprintf("add this line at the top of your crontab:\n       %s=%s", f.Name, value)
-		case "ssh":
-			if !secret {
-				value = shellQuote(value)
-			}
-			return fmt.Sprintf("add this line near the top of the script, since .bashrc and .zshrc do not load:\n       export %s=%s", f.Name, value)
-		case "github", "clean-ci":
-			if place == "clean-ci" && len(f.Add) > 0 {
-				what := "the program it needs"
-				if lost != "" {
-					what = "`" + lost + "`"
-				}
-				s := "install " + what + " in an earlier step"
-				if a := setupAction[lost]; a != "" {
-					s += ", for example with " + a
-				}
-				return s + "\n       (skip this if your CI machine already has it)"
-			}
-			if len(f.Add) > 0 && f.Name == "PATH" {
-				var l []string
-				for _, d := range f.Add {
-					l = append(l, fmt.Sprintf(`echo %s >> "$GITHUB_PATH"`, shellQuote(clean(d, 2000))))
-				}
-				return "add a step before this one:\n       " + strings.Join(l, "\n       ")
-			}
-			if secret {
-				return fmt.Sprintf("add it to the step's env:\n       %s: ${{ secrets.%s }}", f.Name, f.Name)
-			}
-			return fmt.Sprintf("add it to the step's env:\n       %s: %q", f.Name, value)
-		case "systemd":
-			// systemd reads a single % as the start of a specifier.
-			return fmt.Sprintf("add to [Service]:\n       Environment=%q", strings.ReplaceAll(f.Name+"="+value, "%", "%%"))
+		shown := clean(value, 2000)
+		note := ""
+		if shown != value {
+			note = "\n       (part of the value cannot be shown here, so copy it from where it works)"
 		}
-		if secret {
-			return "export " + f.Name + "=<your value>"
+		value = shown
+		if !shellName.MatchString(f.Name) {
+			// The name can come from someone else, and a shell or crontab could
+			// read it as a command.
+			if f.Good == nil {
+				return "run it like this:  env -u " + shellQuote(f.Name) + " your-command"
+			}
+			return "run it like this:  env -- " + shellQuote(f.Name+"="+value) + " your-command" + note
 		}
-		return "export " + f.Name + "=" + shellQuote(value)
+		if f.Good == nil {
+			return "unset " + f.Name + "   (before the command)"
+		}
+		return envFix(f, place, value, lost, secret) + note
 	case "cwd":
 		s := "cd " + shellQuote(clean(value, 2000)) + " && ...   (before the command)"
 		if p, err := resolve(fixed); err == nil && fixed.Script == "" && filepath.Dir(p) == value {
@@ -282,6 +260,49 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 		return "use the same command: " + clean(value, 200)
 	}
 	return ""
+}
+
+// envFix says how to set a variable where the command fails.
+func envFix(f Factor, place, value, lost string, secret bool) string {
+	switch place {
+	case "cron":
+		return fmt.Sprintf("add this line at the top of your crontab:\n       %s=%s", f.Name, value)
+	case "ssh":
+		if !secret {
+			value = shellQuote(value)
+		}
+		return fmt.Sprintf("add this line near the top of the script, since .bashrc and .zshrc do not load:\n       export %s=%s", f.Name, value)
+	case "github", "clean-ci":
+		if place == "clean-ci" && len(f.Add) > 0 {
+			what := "the program it needs"
+			if lost != "" {
+				what = "`" + lost + "`"
+			}
+			s := "install " + what + " in an earlier step"
+			if a := setupAction[lost]; a != "" {
+				s += ", for example with " + a
+			}
+			return s + "\n       (skip this if your CI machine already has it)"
+		}
+		if len(f.Add) > 0 && f.Name == "PATH" {
+			var l []string
+			for _, d := range f.Add {
+				l = append(l, fmt.Sprintf(`echo %s >> "$GITHUB_PATH"`, shellQuote(clean(d, 2000))))
+			}
+			return "add a step before this one:\n       " + strings.Join(l, "\n       ")
+		}
+		if secret {
+			return fmt.Sprintf("add it to the step's env:\n       %s: ${{ secrets.%s }}", f.Name, f.Name)
+		}
+		return fmt.Sprintf("add it to the step's env:\n       %s: %q", f.Name, value)
+	case "systemd":
+		// systemd reads a single % as the start of a specifier.
+		return fmt.Sprintf("add to [Service]:\n       Environment=%q", strings.ReplaceAll(f.Name+"="+value, "%", "%%"))
+	}
+	if secret {
+		return "export " + f.Name + "=<your value>"
+	}
+	return "export " + f.Name + "=" + shellQuote(value)
 }
 
 func (p printer) report(r Report, recordedExit int, recordedErr string) {

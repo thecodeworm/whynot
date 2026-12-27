@@ -6,15 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
@@ -29,6 +33,10 @@ type Context struct {
 	NoFile uint64            `json:"nofile,omitempty"` // 0 means unlimited or unknown
 	TTY    [3]bool           `json:"tty"`
 	Zone   string            `json:"zone,omitempty"` // the system time zone, used when TZ is not set
+
+	// JSON holds only UTF-8, so text that is not is also here, byte for byte.
+	// The names are cwd, script, argv.0 and env.NAME.
+	Raw map[string][]byte `json:"raw,omitempty"`
 }
 
 // Snapshot is one recorded run.
@@ -48,6 +56,8 @@ type Snapshot struct {
 	ExitCode   int       `json:"exit_code"`
 	DurationMS int64     `json:"duration_ms"`
 	Stderr     string    `json:"stderr,omitempty"`
+
+	fromFile bool // a file someone named, not one from whynot's own folder
 }
 
 func (c Context) clone() Context {
@@ -58,6 +68,48 @@ func (c Context) clone() Context {
 		n.Env[k] = v
 	}
 	return n
+}
+
+// texts calls f with each text a file name or a variable can be in. f returns
+// the text to put in its place.
+func (c *Context) texts(f func(name, value string) string) {
+	c.Cwd, c.Script = f("cwd", c.Cwd), f("script", c.Script)
+	for i, a := range c.Argv {
+		c.Argv[i] = f(fmt.Sprintf("argv.%d", i), a)
+	}
+	for k, v := range c.Env {
+		c.Env[k] = f("env."+k, v)
+	}
+}
+
+// keepBytes notes the texts that JSON would change.
+func (c *Context) keepBytes() {
+	c.Raw = nil
+	c.texts(func(name, v string) string {
+		if !utf8.ValidString(v) {
+			if c.Raw == nil {
+				c.Raw = map[string][]byte{}
+			}
+			c.Raw[name] = []byte(v)
+		}
+		return v
+	})
+}
+
+// restoreBytes puts them back. What a person can read in the file has to agree
+// with it, or a recording could show one command and run another.
+func (c *Context) restoreBytes() bool {
+	used := 0
+	c.texts(func(name, v string) string {
+		if raw, ok := c.Raw[name]; ok && string([]rune(string(raw))) == v {
+			used++
+			return string(raw)
+		}
+		return v
+	})
+	ok := used == len(c.Raw)
+	c.Raw = nil
+	return ok
 }
 
 func (c Context) command() string {
@@ -254,6 +306,7 @@ func storeDir() (string, error) {
 }
 
 func (s Snapshot) save(path string) (string, error) {
+	var target string
 	if path == "" {
 		d, err := storeDir()
 		if err != nil {
@@ -262,32 +315,172 @@ func (s Snapshot) save(path string) (string, error) {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return "", err
 		}
+		closeToOthers(d)
 		path = filepath.Join(d, s.ID+".json")
+		target = path
+	} else {
+		target = followLinks(path)
 	}
+	s.Context = s.Context.clone()
+	s.Context.keepBytes()
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	b = append(escapeUnseen(b), '\n')
+	st, statErr := os.Stat(target)
+	exists := statErr == nil
+	if strings.HasPrefix(target, "/dev/") || strings.HasPrefix(target, "/proc/") || (exists && !st.Mode().IsRegular()) {
+		return path, writeInto(target, b) // such as /dev/stdout
+	}
+	err = replaceFile(target, b)
+	if err != nil && exists && mine(st) {
+		// The folder may not allow a new file, but this one can still be used.
+		err = writeInto(target, b)
+	}
+	return path, err
+}
+
+// followLinks finds the file that a link leads to, which may not exist yet.
+func followLinks(path string) string {
+	for range 40 {
+		to, err := os.Readlink(path)
+		if err != nil || strings.HasPrefix(path, "/dev/") || strings.HasPrefix(path, "/proc/") {
+			break
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Dir(path) + "/" + to // not Join, which would undo link/..
+		}
+		path = to
+	}
+	return path
+}
+
+const unfinished = ".whynot-*.tmp"
+
+// replaceFile writes a new file next to the old one, readable only by this
+// account, and then swaps them. If anything fails, the old one is untouched.
+func replaceFile(path string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), unfinished)
 	if err != nil {
-		return "", err
+		return aboutFile(path, err)
+	}
+	err = f.Chmod(0o600)
+	if err == nil {
+		_, err = f.Write(b)
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err == nil {
+		err = os.Rename(f.Name(), path)
+	}
+	if err != nil {
+		os.Remove(f.Name())
+	}
+	return aboutFile(path, err)
+}
+
+// aboutFile names the file the user knows about, not the temporary one.
+func aboutFile(path string, err error) error {
+	var link *os.LinkError
+	var file *os.PathError
+	switch {
+	case errors.As(err, &link):
+		err = link.Err
+	case errors.As(err, &file):
+		err = file.Err
+	}
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("cannot write %s: %w", path, err)
+}
+
+// writeInto writes to what is already there. It changes nothing until it knows
+// that the file will be private.
+func writeInto(path string, b []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
 	}
 	defer f.Close()
-	// A file that already existed keeps its old permissions, so set them again.
 	if st, err := f.Stat(); err == nil && st.Mode().IsRegular() {
 		if err := f.Chmod(0o600); err != nil {
-			return "", err
+			return err
+		}
+		if err := f.Truncate(0); err != nil {
+			return err
 		}
 	}
-	if _, err := f.Write(append(b, '\n')); err != nil {
-		return "", err
+	if _, err := f.Write(b); err != nil {
+		return err
 	}
-	return path, f.Close()
+	return f.Close()
+}
+
+// mine says if a file belongs to this account.
+func mine(st os.FileInfo) bool {
+	sys, ok := st.Sys().(*syscall.Stat_t)
+	return ok && int(sys.Uid) == os.Geteuid()
+}
+
+// closeToOthers makes the folder with recordings private, if it was made with
+// open permissions. A folder that also holds other things is left alone:
+// WHYNOT_DIR could be /tmp or a home folder.
+func closeToOthers(dir string) {
+	st, err := os.Stat(dir)
+	if err != nil || !st.IsDir() || !mine(st) || st.Mode().Perm()&0o077 == 0 || st.Mode()&os.ModeSticky != 0 {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !ownName(e.Name()) && e.Name() != ".DS_Store" {
+			return
+		}
+	}
+	_ = os.Chmod(dir, 0o700)
+}
+
+var recordingName = regexp.MustCompile(`^\d{8}-\d{6}-[0-9a-f]{6}\.json$`)
+
+// ownName says if whynot gave a file its name.
+func ownName(name string) bool {
+	half, _ := filepath.Match(unfinished, name)
+	return half || recordingName.MatchString(name)
 }
 
 func loadFile(path string) (Snapshot, error) {
+	f, err := openInput(path)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	defer f.Close()
+	return read(f, path)
+}
+
+var errNotMine = errors.New("belongs to another account")
+
+// loadStored reads a recording from whynot's folder. Others may be able to put
+// a file there, and explain runs the command in it.
+func loadStored(path string) (Snapshot, error) {
+	f, err := openRegular(path)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !mine(st) {
+		return Snapshot{}, fmt.Errorf("%s %w. If you trust it, give its full path", path, errNotMine)
+	}
+	return read(f, path)
+}
+
+func read(f *os.File, path string) (Snapshot, error) {
 	var s Snapshot
-	b, err := os.ReadFile(path)
+	b, err := io.ReadAll(f)
 	if err != nil {
 		return s, err
 	}
@@ -310,12 +503,16 @@ func loadFile(path string) (Snapshot, error) {
 			return s, fmt.Errorf("%s has a variable with a strange name, so whynot does not trust it", path)
 		}
 	}
+	if !s.Context.restoreBytes() {
+		return s, fmt.Errorf("%s does not agree with itself about a value, so whynot does not trust it", path)
+	}
 	return s, nil
 }
 
 // load accepts a file path or the id of a stored recording.
 func load(ref string) (Snapshot, error) {
 	s, err := loadFile(ref)
+	s.fromFile = true
 	if err == nil || !errors.Is(err, os.ErrNotExist) {
 		return s, err
 	}
@@ -323,7 +520,9 @@ func load(ref string) (Snapshot, error) {
 	if derr != nil {
 		return s, derr
 	}
-	if s, err = loadFile(filepath.Join(d, filepath.Base(ref)+".json")); err != nil {
+	if s, err = loadStored(filepath.Join(d, filepath.Base(ref)+".json")); errors.Is(err, errNotMine) {
+		return s, err
+	} else if err != nil {
 		return s, fmt.Errorf("no recording called %q", ref)
 	}
 	return s, nil
@@ -352,6 +551,15 @@ func openRegular(path string) (*os.File, error) {
 	return os.Open(path)
 }
 
+// openInput opens a file that someone named. It also takes what a shell passes
+// for <(command), which is a pipe that already has a writer.
+func openInput(path string) (*os.File, error) {
+	if strings.HasPrefix(path, "/dev/fd/") || strings.HasPrefix(path, "/proc/self/fd/") || path == "/dev/stdin" {
+		return os.Open(path)
+	}
+	return openRegular(path)
+}
+
 // loadAll returns stored recordings, newest first.
 func loadAll() ([]Snapshot, error) {
 	d, err := storeDir()
@@ -359,10 +567,17 @@ func loadAll() ([]Snapshot, error) {
 		return nil, err
 	}
 	var all []Snapshot
+	others := 0
 	for _, f := range recordings(d) {
-		if s, err := loadFile(f); err == nil {
+		s, err := loadStored(f)
+		if err == nil {
 			all = append(all, s)
+		} else if errors.Is(err, errNotMine) {
+			others++
 		}
+	}
+	if others > 0 {
+		fmt.Fprintf(os.Stderr, "whynot: left out %d recordings in %s that belong to another account\n", others, d)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Time.After(all[j].Time) })
 	return all, nil
