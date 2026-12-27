@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -122,7 +123,7 @@ func program(c Context) (typed, full string, err error) {
 	if !c.hasCommand() {
 		return "", "", errors.New("there is no command")
 	}
-	return findProgram(c.argv()[0], c.Env["PATH"], c.Cwd)
+	return findProgram(c.argv()[0], searchPath(c.Env), c.Cwd)
 }
 
 func startCode(err error) int {
@@ -496,15 +497,23 @@ func replay(parent context.Context, c Context, timeout time.Duration, input []st
 func setLimits(c Context) (func(), error) {
 	old := syscall.Umask(c.Umask)
 	undo := func() { syscall.Umask(old) }
-	if c.NoFile == 0 {
-		return undo, nil
-	}
 	var was syscall.Rlimit
 	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &was); err != nil {
 		return undo, nil
 	}
+	back := func() {
+		undo()
+		_ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &was)
+	}
 	want := was
-	want.Cur = c.NoFile
+	if c.NoFile == 0 { // unlimited, which only some systems allow, or not known
+		want.Cur = want.Max
+		if want.Max >= 1<<62 && syscall.Setrlimit(syscall.RLIMIT_NOFILE, &want) == nil {
+			return back, nil
+		}
+		return undo, nil
+	}
+	setLimit(&want.Cur, c.NoFile)
 	if want.Cur > want.Max {
 		want.Cur = want.Max
 	}
@@ -512,8 +521,32 @@ func setLimits(c Context) (func(), error) {
 		undo()
 		return nil, fmt.Errorf("could not set the open-file limit to %d: %v", c.NoFile, err)
 	}
-	return func() {
-		undo()
-		_ = syscall.Setrlimit(syscall.RLIMIT_NOFILE, &was)
-	}, nil
+	return back, nil
+}
+
+// setLimit exists because FreeBSD has another type for limits.
+func setLimit[T int64 | uint64](to *T, n uint64) { *to = T(n) }
+
+// canOpen says if a command run from here can get this open-file limit. It asks
+// a shell, because the highest one a system allows is not in one place.
+func canOpen(limit uint64) bool {
+	n := limitText(limit)
+	cmd := exec.Command("/bin/sh", "-c", `[ "$(ulimit -Sn)" = "$0" ] || { ulimit -Sn "$0" && [ "$(ulimit -Sn)" = "$0" ]; }`, n)
+	cmd.Dir = "/"
+	return cmd.Run() == nil
+}
+
+// mostFiles is the highest open-file limit this account can ask for.
+func mostFiles() string {
+	cmd := exec.Command("/bin/sh", "-c", "ulimit -Hn")
+	cmd.Dir = "/"
+	out, _ := cmd.Output()
+	return strings.TrimSpace(string(out))
+}
+
+func limitText(n uint64) string {
+	if n == 0 {
+		return "unlimited"
+	}
+	return strconv.FormatUint(n, 10)
 }

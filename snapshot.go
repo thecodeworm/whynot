@@ -285,7 +285,10 @@ func plainZone(z string) string {
 }
 
 func (c Context) zone() string {
-	if z := c.Env["TZ"]; z != "" {
+	if z, ok := c.Env["TZ"]; ok {
+		if z == "" {
+			return "UTC" // what an empty TZ means everywhere
+		}
 		return plainZone(z)
 	}
 	return c.Zone
