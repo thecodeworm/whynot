@@ -26,7 +26,27 @@ a minor version may change how commands behave.
 - `--json` and saved recordings write invisible and control characters as `\u202e`,
   so that printing them cannot change your terminal or the text around them.
 
+### Added
+- Clues for a refused SSH key and for a host key that is not trusted.
+- More bash-only commands are recognized when `sh` runs them, such as `mapfile`,
+  `let` and `set -o pipefail`.
+- fish completion offers every option, as bash and zsh do.
+- `--json` has a new `setup_notes` field: what whynot assumed about cron or ssh.
+- whynot compiles for FreeBSD. Nobody has run the tests there yet.
+
 ### Changed
+- `cron` and `ssh` follow the system they run on: Debian, Ubuntu, Fedora, Alpine
+  and macOS all start a job a little differently. This covers PATH, `USER`,
+  `/etc/environment`, `/etc/default/locale`, umask, and what cron does with a `%`
+  or a backslash.
+- `whynot ssh` now stands for ssh alone. It says what su would not have.
+- Before giving an answer, whynot runs the broken and the fixed setup more times, in
+  mixed order. A command that fails now and then was often given a cause that has
+  nothing to do with it. A quick command now runs about twice as often as before.
+- `cron`, `ci` and `ssh` never say "it works there" without running the command
+  there, or when the folder or the open-file limit could not be recreated. The exit
+  code is then 3.
+- `whynot help` with an unknown command exits with 2, not 0.
 - Releases are published only after their files are signed and checked, and versions
   such as v1.0.0-rc.1 are marked as prereleases.
 
@@ -57,6 +77,31 @@ a minor version may change how commands behave.
 - `whynot` recognizes Node `spawn` errors with `ENOENT` without assuming that
   the program is missing; the working folder may be the cause too. Thanks to
   @Lazorisnotgood, in #79.
+- On Debian and Ubuntu, whynot blamed variables that cron there does set, and missed
+  that it does not set `USER`.
+- On Debian and Ubuntu, bash loads the first part of `.bashrc` over ssh. whynot said
+  that it does not.
+- On Alpine, cron passes on the variables it was started with, and leaves `%` alone.
+- `whynot record` finds programs when `PATH` is not set, as the system does.
+- A `TZ` that is set but empty means UTC.
+- The suggested fix is right for line breaks, quotes, spaces at the ends, `%`,
+  exported functions, and for the shell of a step in GitHub Actions. For a script that
+  is not found, it no longer suggests a line inside that script.
+- An extra folder in PATH is no longer called a different order.
+- "Why:" only names a startup file that your shell reads and that is clear about it.
+- whynot says so when it cannot recreate the open-file limit.
+- A progress bar is not taken for a question, and "Press any key to continue..." is.
+- Clues no longer suggest a folder for a missing header file or an `scp` error, a
+  `#!/bin/bash` line that is there already, installing something that is not a program,
+  or `shellcheck` for a script of the system.
+- Clues about paths follow a `cd` in the script and paths with spaces in them.
+- Clues about permissions give the right reason for a file that is not a program, for
+  `chown`, and for setting the clock.
+- Odd characters are found in a script run as `sh -e job.sh`. Curly quotes in longer
+  text are left alone, and a data file with Windows line endings is not blamed on the
+  script.
+- Windows line endings are recognized in the error from macOS.
+- Tab completion offers no whynot options after `--`.
 
 ## 0.5.1 - 2026-12-26
 

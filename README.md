@@ -50,10 +50,12 @@ Tab completion: `source <(whynot completion zsh)`, or `bash`, or
 ```
 whynot cron -- ./backup.sh       # in cron
 whynot ci -- ./test.sh           # on a clean CI machine, like GitHub Actions
-whynot ssh -- ./check.sh         # over ssh or su, where .bashrc does not load
+whynot ssh -- ./check.sh         # over ssh, without a terminal
 ```
 
-These imitate each place on your own machine. Nothing connects anywhere.
+These imitate each place on your own machine. Nothing connects anywhere. `cron` and
+`ssh` follow the system you run them on, because cron on Debian, Fedora, Alpine and
+a Mac does not start a job in the same way.
 
 For example, `report.sh` runs `node --version`. It works in the terminal, because
 `.bashrc` loads nvm. cron does not read `.bashrc`:
@@ -72,7 +74,7 @@ The error it gives (exit 127):
 Why: PATH comes from ~/.bashrc line 2. Only a terminal loads that file.
 Why: That folder belongs to one version from nvm. Update the path when you change version.
 
-Proof: fixed it and nothing else, and the command passed (11 test runs)
+Proof: fixed it and nothing else, and the command passed (25 test runs)
 
 Fix:
      - add this line at the top of your crontab:
@@ -105,7 +107,8 @@ will tell you so. To look for other problems too, give it the answer:
 
 **Shell code:** use `-c`, as in `whynot cron -c 'source .env && ./run'`. It runs
 with whatever `$SHELL` is set to. With `cron -c`, give the code as it is in your
-crontab: a `%` cuts it off there, unless you write `\%`.
+crontab: a `%` cuts it off there, unless you write `\%`. (Not on Alpine, where `%`
+is a normal character.)
 
 ## In GitHub Actions
 
@@ -173,13 +176,13 @@ Good to know:
 | Your local time zone | CI machines use UTC | dates off by a day |
 | `%` is a normal character | cron cuts the command off at the first `%` | nothing: the rest never runs |
 | There is a terminal | there is none | hangs, or a prompt that fails |
-| `.bashrc` exported a variable | cron, CI, ssh and su do not load it | `parameter not set` |
+| `.bashrc` exported a variable | cron, CI and su do not load it. ssh often does not, or stops at the check for a terminal | `parameter not set` |
 
 whynot checks all of these and proves which one it is.
 
 ## Careful: it runs your command many times
 
-Often 10 to 40 times. Do not use `explain` or `cron` on a deploy, a payment, or
+Often 20 to 50 times. Do not use `explain` or `cron` on a deploy, a payment, or
 anything that should happen once. whynot asks before running anything, and shows
 the whole command. For a recording you give as a file, it also names variables
 in it that can run other code, such as `BASH_ENV` and `LD_PRELOAD`.
@@ -203,6 +206,8 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   settings that only make sense on the other machine are listed, not tested.
 - **Match a real CI machine exactly.** `whynot ci` assumes only basic programs
   are installed. Hosted runners have many more.
+- **See what crond was started with on Alpine,** if your account may not look. Jobs
+  there get those variables, so whynot tells you what it assumed instead.
 - **Replay piped input.** If you ran `cat data | whynot record -- ...`, the test
   runs get no input.
 - **Keep the exact order of errors and output** when `record` sends both to one
@@ -217,7 +222,8 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
 
 ## In scripts
 
-Add `--yes` to skip the question and `--json` for output a program can read.
+Add `--yes` to skip the question and `--json` for output a program can read. In
+`--json`, `setup_notes` holds what whynot had to assume about cron or ssh here.
 
 | Exit code | `cron`, `ci`, `ssh` | `explain` |
 | --- | --- | --- |
@@ -271,6 +277,8 @@ No time for code? The best thing to send is a failure whynot could not explain.
 
 It uses [delta debugging](https://en.wikipedia.org/wiki/Delta_debugging), the
 idea behind `git bisect`, on the differences between two runs. Before giving an
-answer, it runs both the broken and the fixed setup again to rule out luck.
+answer, it runs both the broken and the fixed setup several more times, in mixed
+order, to rule out luck. A command that fails now and then can still fool it, but
+rarely.
 
 MIT license.

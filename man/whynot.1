@@ -54,7 +54,7 @@ until it finds the smallest set that makes it pass.
 .Cm cron , ci , ssh
 and
 .Cm explain
-run your command many times, often 10 to 40.
+run your command many times, often 20 to 50.
 They ask first.
 Do not use them on something that should happen once, like a deploy.
 .Bl -tag -width completion
@@ -67,10 +67,18 @@ your home folder, and no terminal.
 Check it against a clean CI machine: UTC time, only basic programs, and the top
 folder of the Git checkout.
 .It Cm ssh
-Check it as ssh or su would run it, without
+Check it as
+.Ql ssh host command
+would run it here: with only the startup files that ssh loads, and no terminal.
 .Pa .bashrc
-or
-.Pa .zshrc .
+and
+.Pa .zshrc
+are mostly not among them.
+Where bash does load
+.Pa .bashrc
+over ssh, as on Debian and Ubuntu,
+.Nm
+says what su would not have.
 Nothing connects anywhere.
 .It Cm record
 Run a command once, as normal, and remember how it was run.
@@ -107,6 +115,7 @@ For
 .Cm cron ,
 write it as in a crontab, where a % ends the command unless it is written as
 .Li \e% .
+On Alpine, % is a normal character.
 .It Fl o Ar file
 Save to
 .Ar file .

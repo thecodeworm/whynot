@@ -99,6 +99,7 @@ says so, or labels it a clue.
 | `orphans_linux.go`, `orphans_other.go` | ending programs that a test run leaves behind |
 | `explain.go` | comparing setups and finding the smallest cause |
 | `places.go` | what cron, CI and ssh look like |
+| `system.go` | which cron and login setup this system has |
 | `notes.go`, `report.go`, `json.go` | explaining the answer |
 | `missing.go` | missing folders and broken links |
 | `sudo.go` | sudo and root errors |
