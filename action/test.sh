@@ -78,6 +78,35 @@ step 'basename "$PWD"; env | grep -c "^WHYNOT_" || true' WHYNOT_WORKDIR=sub
 check "working-directory is used" in_out sub
 check "the action's variables are not passed on" test "$(tail -n 1 out)" = 0
 
+# A relative program is found from the workspace, like the setup file.
+ln -s "$(cd "$(dirname "$whynot")" && pwd)/$(basename "$whynot")" program
+for path in ./program "../${work##*/}/program"; do
+  step 'exit 3' WHYNOT_PATH="$path" WHYNOT_WORKDIR=sub
+  check "whynot-path $path works with working-directory" in_summary "found no clue"
+done
+
+# The names run.sh uses, or used, must stay what the user set them to.
+names='run setup workdir version whynot tmp out copier cancelled child code give_up f program shellopts'
+mine=()
+for n in $names; do mine+=("$n=mine"); done
+step "for n in $names; do echo \"\$n=\${!n}\"; done; env | grep '^_whynot_'; exit 3" "${mine[@]}"
+check "the user's variables are not changed" test "$(grep -c '=mine$' out)" = "${#mine[@]}"
+check "no variable is added" test "$(grep -c '^_whynot_' out)" = 0
+env "${mine[@]}" "$whynot" env -o mine.json 2>/dev/null
+step "echo $names; exit 3" "${mine[@]}" WHYNOT_SETUP=mine.json
+check "nor are they in the report" test "$(grep -c 'named in the output' "$GITHUB_STEP_SUMMARY")" = 0
+step 'echo "[$no_such_variable]"; set -o | grep monitor' SHELLOPTS=noglob
+check "exported shell options are not changed" in_out "[]"
+check "job control stays off" grep -q 'monitor.*off' out
+
+for text in 'half a line' '<b>html</b>\n'; do
+  step "printf '$text' >>\"\$GITHUB_STEP_SUMMARY\"; exit 3"
+  check "the heading stands alone after: $text" test "$(grep -B 1 '^## whynot' "$GITHUB_STEP_SUMMARY" | head -n 1)" = ""
+  check "the heading is there after: $text" grep -q '^## whynot' "$GITHUB_STEP_SUMMARY"
+done
+step 'printf "half a line" >>"$GITHUB_STEP_SUMMARY"; exit 3' WHYNOT_PATH= RUNNER_OS=Other
+check "also when there is no report" grep -q '^## whynot' "$GITHUB_STEP_SUMMARY"
+
 start=$SECONDS
 step 'sleep 30 & echo started'
 check "a program left running does not hold up the step" test $((SECONDS - start)) -lt 20

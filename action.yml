@@ -20,7 +20,7 @@ inputs:
     required: false
     default: v0.5.1
   whynot-path:
-    description: Use this whynot program instead of downloading one. For testing, or runners that cannot reach GitHub.
+    description: Use this whynot program instead of downloading one. A relative path starts at the workspace. For testing, or runners that cannot reach GitHub.
     required: false
 
 runs:
