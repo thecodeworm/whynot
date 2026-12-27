@@ -361,8 +361,7 @@ func FuzzRecording(f *testing.F) {
 				_ = r.answer()
 			}
 		}
-		full, _ := crontabLine(output)
-		_ = full
+		_, _ = crontabLine(output, "vixie")
 		for _, c := range out.String() {
 			if c != '\n' && (c < ' ' || c == 0x7f || c == 0x202e || (c >= 0x80 && c < 0xa0)) {
 				t.Fatalf("control character %U in\n%q", c, out.String())

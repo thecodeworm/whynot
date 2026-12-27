@@ -27,7 +27,7 @@ func TestPlaces(t *testing.T) {
 				"job.sh":  "#!/bin/sh\nfaketool\n"},
 			side{env: []string{"SHELL=/bin/bash", "PATH=/usr/bin:/bin:@/.nvm/versions/node/v24.1.0/bin"}},
 			[]string{"cron", "--yes", "--", "./job.sh"}, 1,
-			[]string{"so `faketool` is not found", "(exit 127)", "PATH comes from ~/.bashrc line 2", "one version from nvm", "PATH=/usr/bin:/bin:@/.nvm"}},
+			[]string{"so `faketool` is not found", "(exit 127)", "PATH comes from ~/.bashrc line 2", "one version from nvm", "bin:@/.nvm"}},
 		{"cron: script reads a file next to it",
 			map[string]string{"proj/job.sh": "#!/bin/sh\ncat config.txt\n", "proj/config.txt": "x"},
 			side{cwd: "proj"},
@@ -103,6 +103,9 @@ func TestPlaces(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
+			if strings.Contains(c.files["job.sh"], "<(") {
+				needsPlainSh(t)
+			}
 			b := newBox(t)
 			for n, body := range c.files {
 				b.write(n, body)

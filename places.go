@@ -6,7 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"sort"
 	"strings"
 	"time"
 )
@@ -31,9 +31,53 @@ func bare(c Context, shell, path string) Context {
 	return n
 }
 
-// cronContext is what cron gives a job on macOS, Debian and Ubuntu by default.
-func cronContext(c Context) Context {
-	return bare(c, "/bin/sh", "/usr/bin:/bin")
+// cronContext is what cron gives a job on this system. The notes say what
+// whynot had to assume.
+func cronContext(c Context, s system) (Context, []string) {
+	kind := s.cron()
+	n := bare(c, "/bin/sh", kind.path)
+	if kind.name == "busybox" {
+		// This one passes on its own variables, and runs jobs with its own SHELL.
+		var notes []string
+		env, umask, ok := s.crondEnv()
+		if !ok {
+			took := "none of yours are there"
+			var err error
+			if env, umask, err = s.startedWith("1"); err == nil && env["PATH"] != "" {
+				took = "they are the ones this system or container started with"
+			} else {
+				env, umask = map[string]string{"PATH": kind.path}, n.Umask
+			}
+			notes = append(notes, "BusyBox cron, as on Alpine, gives a job the variables that crond was started with. whynot could not see those, "+
+				"so it assumed that "+took+". To be sure, put \"whynot record\" in front of the command in the crontab, and then use \"whynot explain\".")
+		}
+		for k, v := range map[string]string{"HOME": n.Env["HOME"], "LOGNAME": c.Env["LOGNAME"], "USER": c.Env["USER"]} {
+			if env[k] = v; v == "" {
+				delete(env, k)
+			}
+		}
+		if env["SHELL"] == "" {
+			env["SHELL"] = "/bin/sh"
+		}
+		n.Env, n.Umask = env, umask
+		s.login(&n, "LOGNAME", "USER")
+		return n, notes
+	}
+	env, umask := s.pam(kind.pam)
+	for k, v := range env {
+		if _, own := n.Env[k]; !own { // cron does not take PATH from there
+			n.Env[k] = v
+		}
+	}
+	if umask >= 0 {
+		n.Umask = umask
+	}
+	if kind.user {
+		s.login(&n, "LOGNAME", "USER")
+	} else {
+		s.login(&n, "LOGNAME")
+	}
+	return n, nil
 }
 
 // ciContext is a clean CI machine. Hosted runners have many tools installed,
@@ -61,37 +105,80 @@ func projectRoot(dir string) string {
 	}
 }
 
-// sshContext is a command run by ssh, su or sudo -i -u: the right account and
-// shell, but not an interactive one, so .bashrc and .zshrc do not count.
-func sshContext(c Context) Context {
+// sshContext is a command run over ssh: the right account and shell, but not an
+// interactive one, so most startup files do not count.
+func sshContext(c Context, s system) (Context, []string) {
 	shell := c.Env["SHELL"]
 	if !executable(shell) {
 		shell = "/bin/sh"
 	}
-	path := "/usr/local/bin:/usr/bin:/bin:/usr/games"
-	if runtime.GOOS == "darwin" {
-		path = "/usr/bin:/bin:/usr/sbin:/sbin"
+	n := bare(c, shell, s.sshPath())
+	s.login(&n, "LOGNAME", "USER")
+	if s.goos == "linux" {
+		env, umask := s.pam("sshd")
+		for k, v := range env { // PATH counts here, unlike in cron
+			n.Env[k] = v
+		}
+		if umask >= 0 {
+			n.Umask = umask
+		}
 	}
-	n := bare(c, shell, path)
-	// Some shells do read a file here (zsh reads .zshenv), so ask the shell.
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	if s.is("alpine") { // sshd does this itself when it does not use PAM
+		n.Env["MAIL"] = "/var/mail/" + n.Env["USER"]
+	}
+	// Some shells do read a file here, so ask the shell. zsh reads .zshenv, and
+	// bash is built to read .bashrc on Debian and Fedora, if these are set.
+	su := startupEnv(shell, n)
+	for k, v := range map[string]string{"SSH_CLIENT": "127.0.0.1 50000 22", "SSH_CONNECTION": "127.0.0.1 50000 127.0.0.1 22"} {
+		if c.Env[k] != "" {
+			v = c.Env[k]
+		}
+		n.Env[k] = v
+	}
+	ssh := startupEnv(shell, n)
+	for k, v := range ssh {
+		n.Env[k] = v
+	}
+	if ssh == nil || su == nil || filepath.Base(shell) != "bash" {
+		return n, nil
+	}
+	var more []string
+	for k, v := range ssh {
+		if was, ok := su[k]; (!ok || was != v) && !strings.HasPrefix(k, "SSH_") {
+			more = append(more, k)
+		}
+	}
+	if len(more) == 0 {
+		return n, nil
+	}
+	sort.Strings(more)
+	return n, []string{"bash loads .bashrc here for a command over ssh, up to where it checks for a terminal. For one that su runs it does not, so these are different there: " +
+		clean(strings.Join(more, ", "), 300)}
+}
+
+// startupEnv returns the variables that a shell ends up with when it runs a
+// command in this setup, or nil if it does not work.
+func startupEnv(shell string, c Context) map[string]string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, "-c", "/usr/bin/env -0")
 	cmd.WaitDelay = time.Second // a startup file can leave something running
-	cmd.Dir = n.Cwd
-	for k, v := range n.Env {
+	cmd.Dir = c.Cwd
+	for k, v := range c.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	out, err := cmd.Output()
 	if err != nil {
-		return n
+		return nil
 	}
+	// A startup file can print something, which ends up before the first variable.
+	env := map[string]string{}
 	for _, kv := range strings.Split(string(out), "\x00") {
 		if k, v, ok := strings.Cut(kv, "="); ok && !noisyVars[k] && k != "" && !strings.Contains(k, "\n") {
-			n.Env[k] = v
+			env[k] = v
 		}
 	}
-	return n
+	return env
 }
 
 func cmdPlace(place string, args []string) int {
@@ -105,8 +192,14 @@ func cmdPlace(place string, args []string) int {
 	if (*script == "") == (fs.NArg() == 0) {
 		return fail("give one command, like: whynot %s -- ./backup.sh", place)
 	}
+	here := thisSystem()
+	kind := here.cron()
 	if place == "cron" && *script != "" {
-		*script, x.cut = crontabLine(*script)
+		typed := *script
+		*script, x.cut = crontabLine(typed, kind.name)
+		if kind.name == "vixie" && strings.Contains(typed, `\\`) {
+			x.about = append(x.about, `cron here turns \\ into \, so whynot tested what is left: `+clean(*script, 1000))
+		}
 		if x.cut != nil && !x.json {
 			newPrinter(os.Stdout).cut(*x.cut)
 		}
@@ -116,19 +209,23 @@ func cmdPlace(place string, args []string) int {
 		return fail("%v", err)
 	}
 	bad := good
+	var about []string
 	switch place {
 	case "cron":
-		bad.Context, bad.Place = cronContext(good.Context), "cron"
+		bad.Context, about = cronContext(good.Context, here)
+		bad.Place = "cron"
 	case "ci":
 		bad.Context, bad.Place = ciContext(good.Context), "clean-ci"
 	case "ssh":
-		bad.Context, bad.Place = sshContext(good.Context), "ssh"
+		bad.Context, about = sshContext(good.Context, here)
+		bad.Place = "ssh"
 	}
+	x.about = append(x.about, about...)
 	code := investigate(good, bad, x)
 	if x.cut != nil && code == 0 && !x.list {
 		return 1 // cron does not run all of it, even if nothing reports an error
 	}
-	if place == "cron" && !x.json && *script == "" && strings.Contains(good.Context.command(), "%") {
+	if place == "cron" && kind.name != "busybox" && !x.json && *script == "" && strings.Contains(good.Context.command(), "%") {
 		fmt.Println(`Also: cron treats % as a line break. Write \% in your crontab.`)
 	}
 	return code

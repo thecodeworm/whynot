@@ -89,6 +89,14 @@ func (b box) whynot(s side, args ...string) (string, int) {
 // Everyday differences that have nothing to do with the failure.
 var clutter = []string{"EDITOR=vim", "TERM_PROGRAM=iTerm", "LSCOLORS=abc", "PAGER=less", "COLORTERM=truecolor", "XPC_FLAGS=0x0", "NVM_BIN=/x", "FOO=1", "BAR=2", "BAZ=3"}
 
+// needsPlainSh skips a test about bash syntax where sh knows that syntax too,
+// such as on Fedora and Alpine.
+func needsPlainSh(t *testing.T) {
+	if exec.Command("sh", "-c", "cat <(echo hi)").Run() == nil {
+		t.Skip("sh here knows bash syntax")
+	}
+}
+
 func TestTenFailures(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -156,6 +164,9 @@ func TestTenFailures(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
+			if strings.Contains(c.name, "run by sh") {
+				needsPlainSh(t)
+			}
 			b := newBox(t)
 			for n, body := range c.files {
 				b.write(n, body)

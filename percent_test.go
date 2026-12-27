@@ -7,19 +7,19 @@ import (
 )
 
 // The expected values are what cron did with these lines on Debian 13 and
-// Ubuntu 24.04.
+// Ubuntu 24.04, where it turns \\ into \.
 func TestCrontabLine(t *testing.T) {
 	for _, c := range []struct{ code, full, runs, input, fix string }{
 		{`echo hi`, `echo hi`, ``, ``, ``},
 		{`date +\%F`, `date +%F`, ``, ``, ``},
 		{`date +%Y > r2; echo second`, `date +%Y > r2; echo second`, `date +`, `Y > r2; echo second`, `date +\%Y > r2; echo second`},
 		{`cat > r4 %one%two\%x`, `cat > r4 %one%two%x`, `cat > r4`, "one\ntwo%x", `cat > r4 \%one\%two\%x`},
-		{`cat >r1 -A - x\\%y`, `cat >r1 -A - x\\%y`, `cat >r1 -A - x\`, `y`, `cat >r1 -A - x\\\%y`},
-		{`echo 'p\\\\%in'`, `echo 'p\\\\%in'`, `echo 'p\\`, `in'`, `echo 'p\\\\\%in'`},
-		{`echo 'a\\\%b' c\d`, `echo 'a\\%b' c\d`, ``, ``, ``},
+		{`cat >r1 -A - x\\%y`, `cat >r1 -A - x\%y`, `cat >r1 -A - x\`, `y`, `cat >r1 -A - x\\\%y`},
+		{`echo 'p\\\\%in'`, `echo 'p\\%in'`, `echo 'p\\`, `in'`, `echo 'p\\\\\%in'`},
+		{`echo 'a\\\%b' c\d`, `echo 'a\%b' c\d`, ``, ``, ``},
 		{`%`, `%`, ``, ``, `\%`},
 	} {
-		full, cut := crontabLine(c.code)
+		full, cut := crontabLine(c.code, "vixie")
 		if full != c.full {
 			t.Errorf("%s: full %q", c.code, full)
 		}
@@ -29,8 +29,27 @@ func TestCrontabLine(t *testing.T) {
 	}
 }
 
+// What Fedora 45, AlmaLinux 9, openSUSE, Arch and Alpine 3 did.
+func TestOtherCronsReadPercent(t *testing.T) {
+	code := `echo 'a\\b' 50\%`
+	if full, cut := crontabLine(code, "cronie"); full != `echo 'a\\b' 50%` || cut != nil {
+		t.Errorf("cronie: %q, %+v", full, cut)
+	}
+	if _, cut := crontabLine(`echo 'a\\b' % x`, "cronie"); cut == nil || cut.Runs != `echo 'a\\b'` {
+		t.Errorf("cronie: %+v", cut)
+	}
+	for _, code := range []string{code, "date +%Y; echo %"} {
+		if full, cut := crontabLine(code, "busybox"); full != code || cut != nil {
+			t.Errorf("BusyBox: %q, %+v", full, cut)
+		}
+	}
+}
+
 func TestCronCutsAtPercent(t *testing.T) {
 	t.Parallel()
+	if thisSystem().cron().name == "busybox" {
+		t.Skip("% is nothing special to BusyBox cron")
+	}
 	b := newBox(t)
 	code := "date +%Y >/dev/null; touch second"
 	out, exit := b.whynot(side{}, "cron", "--yes", "-c", code)

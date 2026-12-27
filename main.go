@@ -27,7 +27,7 @@ const usage = `whynot: find out why a command works here but not there
 Will it work there? Checks right now, without waiting:
   whynot cron -- ./backup.sh       in cron
   whynot ci -- ./test.sh           on a clean CI machine, like GitHub Actions
-  whynot ssh -- ./deploy-check.sh  over ssh or su, where .bashrc does not load
+  whynot ssh -- ./deploy-check.sh  over ssh, without a terminal
 
 It worked here and failed there. Record both, then ask:
   whynot record -- ./backup.sh     run a command and remember how it was run
@@ -45,7 +45,7 @@ Just compare two setups, running nothing:
 
 Use -c for shell code:             whynot cron -c 'source .env && ./run'
 
-explain, cron, ci and ssh run your command many times (often 10 to 40). They
+explain, cron, ci and ssh run your command many times (often 20 to 50). They
 ask first. Do not use them on something like a deploy.
 
 'whynot help COMMAND' shows more about one command.
@@ -170,7 +170,7 @@ Checks a command against cron's setup: a short PATH, /bin/sh, your home
 folder, and no terminal. Runs it many times, and asks first.
 
 With -c, give the code as it is in your crontab: cron cuts it off at a %,
-unless you write \%.
+unless you write \%. (Not on Alpine, where % is a normal character.)
 ` + runOptions + placeExit,
 	"ci": `whynot ci [options] -- COMMAND
 whynot ci [options] -c 'SHELL CODE'
@@ -182,9 +182,11 @@ have more programs installed. Runs it many times, and asks first.
 	"ssh": `whynot ssh [options] -- COMMAND
 whynot ssh [options] -c 'SHELL CODE'
 
-Checks a command as ssh or su would run it on this machine: your account, but
-without .bashrc or .zshrc, and no terminal. It does not connect anywhere.
-Runs the command many times, and asks first.
+Checks a command as "ssh HOST COMMAND" would run it on this machine: your
+account, but with only the startup files that ssh loads, and no terminal.
+.bashrc and .zshrc are mostly not among them. On systems where bash does load
+.bashrc, such as Debian and Ubuntu, whynot says what su would not have.
+It does not connect anywhere. Runs the command many times, and asks first.
 ` + runOptions + placeExit,
 	"record": `whynot record [-o FILE] -- COMMAND
 whynot record [-o FILE] -c 'SHELL CODE'
@@ -292,6 +294,7 @@ type explainFlags struct {
 	maxRuns   int
 	input     []string
 	cut       *cronCut
+	about     []string // what to say about how the failing setup was made
 }
 
 func (x *explainFlags) add(fs *flag.FlagSet) {
@@ -380,14 +383,18 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 	host, _ := os.Hostname()
 	now := currentEnv()
 	p := newPrinter(os.Stdout)
+	if bad.Place == "cron" && bad.Host == host && thisSystem().cron().name == "busybox" {
+		bad.Place = "busybox-cron" // its crontab is different, and so is the fix
+	}
 	if x.list {
 		_, _, factors, untested, unchecked := compare(good, bad, host, now, true)
 		if x.json {
 			d := differences(factors, untested, unchecked)
-			d.Cut = x.cut
+			d.Cut, d.About = x.cut, list(x.about)
 			return printJSON(d)
 		}
 		p.list([2]string{"works", "fails"}, factors, untested, unchecked)
+		p.about(x.about)
 		return 0
 	}
 	if good.Host != host && bad.Host != host {
@@ -402,7 +409,7 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 		}
 		// Show all of it. A recording can come from someone else, and the end of
 		// a long command matters as much as the start.
-		fmt.Fprintf(os.Stderr, "This will run your command many times (often 10 to 40):\n\n%s\n", everyLine(good.Context.command()))
+		fmt.Fprintf(os.Stderr, "This will run your command many times (often 20 to 50):\n\n%s\n", everyLine(good.Context.command()))
 		if c := bad.Context.command(); c != good.Context.command() {
 			fmt.Fprintf(os.Stderr, "and, from the failing recording:\n\n%s\n", everyLine(c))
 		}
@@ -446,7 +453,7 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 		e.progress = func(n int) { fmt.Fprintf(os.Stderr, "\rtest run %d...", n) }
 	}
 	rep := explain(e, good, bad, host, now)
-	rep.Cut = x.cut
+	rep.Cut, rep.About = x.cut, x.about
 	if e.progress != nil {
 		fmt.Fprint(os.Stderr, "\r\033[K")
 	}
@@ -454,6 +461,7 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 		printJSON(rep.answer())
 	} else {
 		p.report(rep, bad.ExitCode, bad.Stderr)
+		p.about(rep.About)
 	}
 	switch {
 	case rep.Status == "found":

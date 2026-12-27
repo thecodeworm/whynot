@@ -11,9 +11,17 @@ type cronCut struct {
 
 // crontabLine reads code the way cron does. In a crontab the first % ends the
 // command, the rest is given to it as input with every other % as a line break,
-// and only \% is a plain %. full is the code that was meant. cut is nil when
-// cron would run all of it.
-func crontabLine(code string) (full string, cut *cronCut) {
+// and only \% is a plain %. full is what cron runs once each bare % is written
+// that way. cut is nil when cron would run all of it. Not every cron is the
+// same: BusyBox leaves the line alone, and cronie keeps both characters of \\.
+func crontabLine(code, cron string) (full string, cut *cronCut) {
+	if cron == "busybox" {
+		return code, nil
+	}
+	one := `\\`
+	if cron == "vixie" {
+		one = `\`
+	}
 	var whole, fixed strings.Builder
 	var part [2]strings.Builder // the command, and its input
 	n := 0
@@ -26,9 +34,13 @@ func crontabLine(code string) (full string, cut *cronCut) {
 			fixed.WriteString(`\%`)
 		case strings.HasPrefix(code[i:], `\\`): // so a % after this is a bare one
 			i++
-			whole.WriteString(`\\`)
+			whole.WriteString(one)
 			fixed.WriteString(`\\`)
-			part[n].WriteString(`\\`[1-n:]) // cron turns two into one in the command
+			if n == 0 {
+				part[0].WriteString(one)
+			} else {
+				part[1].WriteString(`\\`)
+			}
 		case code[i] == '%':
 			whole.WriteByte('%')
 			fixed.WriteString(`\%`)
