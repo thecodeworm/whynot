@@ -276,3 +276,14 @@ func TestHidingIsFast(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowCommandSecrets(t *testing.T) {
+	for _, line := range []string{
+		"::set-output name=token::q7xk29vbn4mz",
+		"  ::save-state name=api_token::q7xk29vbn4mz",
+	} {
+		if got := hideSecrets(line, nil); strings.Contains(got, "q7xk29") {
+			t.Errorf("hideSecrets(%q) = %q", line, got)
+		}
+	}
+}

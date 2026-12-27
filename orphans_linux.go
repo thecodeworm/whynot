@@ -26,7 +26,9 @@ var adopting bool
 // a test run's, so then whynot adopts none. With no children at the start,
 // there is nothing else an orphan can come from.
 func adoptOrphans() {
-	if adopting {
+	// As the first program in a container, whynot is given every orphan there,
+	// also of programs it did not start. They all end with the container.
+	if adopting || os.Getpid() == 1 {
 		return
 	}
 	subreaper(1) // before looking, so that none can slip in between

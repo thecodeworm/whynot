@@ -227,7 +227,9 @@ func valueEnd(l string, start int, name, sep string) int {
 	if rest, ok := strings.CutPrefix(value, "[hidden]"); ok && endsWord(rest) {
 		return 0 // done before
 	}
-	if value == "" || (strings.HasSuffix(sep, ":") && value[0] == ':') { // token::parse is code
+	// token::parse is code, but "::set-output name=token::abc" holds a token.
+	code := strings.HasSuffix(sep, ":") && !strings.HasPrefix(strings.TrimSpace(l), "::")
+	if value == "" || (code && value[0] == ':') {
 		return 0
 	}
 	inName := partOfName(l[:start], name)
