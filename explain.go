@@ -6,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -21,6 +21,7 @@ type Factor struct {
 	Bad    *string
 	Add    []string // for PATH: only these folders are needed
 	Front  bool     // for PATH: they must come first
+	Drop   []string // for PATH: only these folders are in the way
 	apply  func(*Context)
 }
 
@@ -38,10 +39,11 @@ type Report struct {
 	BadPlace  string
 	Unchecked []string // hidden in both recordings, so never compared
 	Notes     []string // extra help that goes with the answer
-	Failed    Context  // the setup that Failure comes from
 	Script    string   // the shell script, when it fails everywhere
 	Odd       []string // characters in it that a shell does not expect
 	Cut       *cronCut // set when cron would not run the whole command
+	About     []string // how the failing setup was made, when that is not certain
+	Failed    Context  // the setup that Failure comes from
 }
 
 // hiddenValue stands in for a secret that was not saved and is not set here.
@@ -210,15 +212,24 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 		v := g.Umask
 		factors = append(factors, Factor{Kind: "umask", Name: "umask", Good: ptr(fmt.Sprintf("%03o", g.Umask)), Bad: ptr(fmt.Sprintf("%03o", b.Umask)), apply: func(c *Context) { c.Umask = v }})
 	}
-	if g.NoFile != b.NoFile {
-		text := func(n uint64) *string {
-			if n == 0 {
-				return ptr("unlimited")
+	if !raw {
+		canG, canB := canOpen(g.NoFile), canOpen(b.NoFile)
+		most := func() string { return fmt.Sprintf("(this shell may set at most %s)", mostFiles()) }
+		switch {
+		case g.NoFile == b.NoFile && g.NoFile != 0 && !canG:
+			untested = append(untested, fmt.Sprintf("open-file limit: both had %s %s", limitText(g.NoFile), most()))
+		case g.NoFile != b.NoFile && (!canG || !canB):
+			untested = append(untested, fmt.Sprintf("open-file limit: %s vs %s %s", limitText(g.NoFile), limitText(b.NoFile), most()))
+			if canB {
+				g.NoFile = b.NoFile
+			} else {
+				b.NoFile = g.NoFile
 			}
-			return ptr(strconv.FormatUint(n, 10))
 		}
+	}
+	if g.NoFile != b.NoFile {
 		v := g.NoFile
-		factors = append(factors, Factor{Kind: "nofile", Name: "open-file limit", Good: text(g.NoFile), Bad: text(b.NoFile), apply: func(c *Context) { c.NoFile = v }})
+		factors = append(factors, Factor{Kind: "nofile", Name: "open-file limit", Good: ptr(limitText(g.NoFile)), Bad: ptr(limitText(b.NoFile)), apply: func(c *Context) { c.NoFile = v }})
 	}
 
 	if otherMachine {
@@ -319,7 +330,7 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 		}
 		return rep
 	}
-	if len(factors) == 0 {
+	if len(factors) == 0 && bad.ExitCode != 0 {
 		return end("same", "")
 	}
 
@@ -334,6 +345,9 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 			return end("needs-input", "")
 		}
 		return end("good-fails", r.Problem)
+	}
+	if len(factors) == 0 { // there is no other setup to run it in
+		return end("same", "")
 	}
 	rep.Failure, rep.Failed = e.run(b), b
 	if rep.Failure.passed() {
@@ -358,9 +372,8 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 		}
 	}
 
-	// Run both sides once more, so a flaky command does not get a confident answer.
 	fixed := withFactors(b, causes)
-	if !e.run(fixed).passed() || e.run(b).passed() {
+	if !confirm(e, fixed, b) {
 		return end("flaky", "")
 	}
 	rep.Causes, rep.Fixed = causes, fixed
@@ -368,19 +381,57 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 	return end("found", "")
 }
 
+// confirm runs the fixed and the broken setup again, so that a command that
+// fails at random does not get a confident answer. A command that passes half of
+// the time gets through one pair by luck in 1 of 4 cases, and any other in fewer.
+// Four pairs make that 1 in 256, on top of the luck it took to get this far.
+//
+// The order is not simply one after the other, or a command that passes every
+// second time would always fit. A quick command gets four pairs more, in the
+// opposite order.
+func confirm(e *experiment, fixed, broken Context) bool {
+	const order = "FBBFBFFB"
+	pairs := func(first byte) bool {
+		for i := range len(order) {
+			c, want := broken, false
+			if order[i] == first {
+				c, want = fixed, true
+			}
+			if e.run(c).passed() != want || e.stopped != "" {
+				return false
+			}
+		}
+		return true
+	}
+	start := time.Now()
+	if !pairs('F') {
+		return false
+	}
+	quick := time.Since(start) < 2*time.Second
+	return !quick || e.runs+len(order) > e.maxRuns || pairs('B')
+}
+
 // narrowPath turns "PATH is different" into the exact folders that matter.
 func narrowPath(e *experiment, bad Context, causes []Factor, i int) Factor {
 	f := causes[i]
-	badPath := ""
-	if f.Bad != nil {
-		badPath = *f.Bad
-	}
+	badPath := searchPath(bad.Env)
 	have := strings.Split(badPath, ":")
-	var missing []string
-	for _, d := range strings.Split(*f.Good, ":") {
-		if d != "" && !has(have, d) && !has(missing, d) {
+	good := strings.Split(*f.Good, ":")
+	var missing, extra []string
+	for _, d := range good { // "" is the current folder
+		if !has(have, d) && !has(missing, d) {
 			missing = append(missing, d)
 		}
+	}
+	for _, d := range have {
+		if !has(good, d) && !has(extra, d) {
+			extra = append(extra, d)
+		}
+	}
+	set := func(n Factor, dirs []string) Factor {
+		v := strings.Join(dirs, ":")
+		n.apply = func(c *Context) { c.Env["PATH"] = v }
+		return n
 	}
 	try := func(dirs []string, front bool) Factor {
 		n := f
@@ -392,26 +443,25 @@ func narrowPath(e *experiment, bad Context, causes []Factor, i int) Factor {
 		if badPath == "" {
 			parts = dirs
 		}
-		v := strings.Join(parts, ":")
-		n.apply = func(c *Context) { c.Env["PATH"] = v }
-		return n
+		return set(n, parts)
 	}
-	passes := func(dirs []string, front bool) bool {
+	without := func(dirs []string) Factor {
+		n := f
+		n.Drop = dirs
+		return set(n, slices.DeleteFunc(append([]string(nil), have...), func(d string) bool { return has(dirs, d) }))
+	}
+	passes := func(n Factor) bool {
 		cs := append([]Factor(nil), causes...)
-		cs[i] = try(dirs, front)
+		cs[i] = n
 		return e.run(withFactors(bad, cs)).passed()
 	}
-	// When the same folders are present in another order, moving them forward is the fix.
-	candidates := [][]string{missing}
-	if len(missing) == 0 {
-		candidates = nil
-	}
 	for _, front := range []bool{false, true} {
-		for _, dirs := range candidates {
-			if passes(dirs, front) {
-				return try(ddmin(dirs, func(d []string) bool { return passes(d, front) }), front)
-			}
+		if len(missing) > 0 && passes(try(missing, front)) {
+			return try(ddmin(missing, func(d []string) bool { return passes(try(d, front)) }), front)
 		}
+	}
+	if len(extra) > 0 && len(extra) < len(have) && passes(without(extra)) {
+		return without(ddmin(extra, func(d []string) bool { return passes(without(d)) }))
 	}
 	return f
 }
@@ -433,7 +483,7 @@ var notFound = []*regexp.Regexp{
 func lostProgram(output string, fixed Context) string {
 	for _, re := range notFound {
 		for _, m := range re.FindAllStringSubmatch(output, -1) {
-			if _, err := lookPath(m[1], fixed.Env["PATH"], fixed.Cwd); err == nil {
+			if _, err := lookPath(m[1], searchPath(fixed.Env), fixed.Cwd); err == nil {
 				return m[1]
 			}
 		}

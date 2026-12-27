@@ -108,7 +108,13 @@ func run(args []string) int {
 	case "completion":
 		return cmdCompletion(rest)
 	case "help":
-		if len(rest) == 1 && commandHelp[rest[0]] != "" {
+		if len(rest) > 1 {
+			return fail("help takes one command, but got %q too", rest[1])
+		}
+		if len(rest) == 1 {
+			if commandHelp[rest[0]] == "" {
+				return fail("unknown command %q. Try 'whynot help'.", rest[0])
+			}
 			fmt.Println(commandHelp[rest[0]])
 			return 0
 		}
@@ -452,7 +458,7 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 	switch {
 	case rep.Status == "found":
 		return 1
-	case bad.ExitCode == 0 && (rep.Status == "bad-passes" || rep.Status == "same"):
+	case rep.works(bad.ExitCode):
 		return 0
 	}
 	return 3

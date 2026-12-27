@@ -6,9 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
@@ -60,6 +63,58 @@ func shellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// longestCopy is how much of a value goes in a line to copy. One that is cut
+// short would be wrong without looking wrong.
+const longestCopy = 2000
+
+func printable(s string) bool {
+	return utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+}
+
+const (
+	missing   = "<the value it has where it works>"
+	tooLong   = "\n       (it is too long to show here, so copy it from where it works)"
+	needsBash = "\n       (this way of writing it needs bash or zsh)"
+)
+
+// shellValue writes a value so that a shell reads it back exactly. Line breaks,
+// and characters that control a terminal, are written as \n and \033. The note
+// says what is special about it, if anything.
+func shellValue(s string) (text, note string) {
+	switch {
+	case len(s) > longestCopy:
+		return missing, tooLong
+	case printable(s):
+		return shellQuote(s), ""
+	}
+	start, end, quote, percent := `"$(printf '`, `')"`, `'\''`, "%%"
+	if strings.HasSuffix(s, "\n") { // which $(...) would take off
+		start, end, quote, percent, note = "$'", "'", `\'`, "%", needsBash
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == '\n':
+			b.WriteString(`\n`)
+		case r == '\\':
+			b.WriteString(`\\`)
+		case r == '%':
+			b.WriteString(percent)
+		case r == '\'':
+			b.WriteString(quote)
+		case unicode.IsPrint(r) && size > 0 && (r != utf8.RuneError || size > 1):
+			b.WriteRune(r)
+		default:
+			for _, c := range []byte(s[i : i+size]) {
+				fmt.Fprintf(&b, `\%03o`, c)
+			}
+		}
+		i += size
+	}
+	return start + b.String() + end, note
 }
 
 func (f Factor) show(v *string) string {
@@ -153,7 +208,7 @@ func (p printer) untested(u []string) {
 	}
 	p.f("\nDifferences whynot cannot test here:\n")
 	for _, s := range u {
-		p.f("  - %s\n", clean(s, 160))
+		p.f("  - %s\n", clean(s, 400))
 	}
 }
 
@@ -170,6 +225,24 @@ func lastLines(s string, n int) string {
 	return strings.Join(out, "\n")
 }
 
+// folders names parts of PATH. An empty one means the current folder.
+func folders(dirs []string) string {
+	names := make([]string, len(dirs))
+	for i, d := range dirs {
+		if names[i] = d; d == "" {
+			names[i] = "the current folder (an empty part)"
+		}
+	}
+	return clean(strings.Join(names, " and "), 2000)
+}
+
+func sameFolders(a, b []string) bool {
+	in := func(a, b []string) bool {
+		return !slices.ContainsFunc(a, func(d string) bool { return !has(b, d) })
+	}
+	return in(a, b) && in(b, a)
+}
+
 func (p printer) cause(f Factor, lost string, place string, script bool) string {
 	switch {
 	case f.Name == "SHELL" && f.Kind == "env" && f.Good != nil && f.Bad != nil:
@@ -179,7 +252,7 @@ func (p printer) cause(f Factor, lost string, place string, script bool) string 
 		}
 		return fmt.Sprintf("%s runs with %s where it fails, but %s where it works", what, f.show(f.Bad), f.show(f.Good))
 	case f.Name == "PATH" && f.Kind == "env" && len(f.Add) > 0:
-		dirs := clean(strings.Join(f.Add, " and "), 2000)
+		dirs := folders(f.Add)
 		s := "PATH is missing " + dirs
 		if f.Front {
 			s = "PATH needs " + dirs + " first, so a different version of a program gets used"
@@ -187,8 +260,14 @@ func (p printer) cause(f Factor, lost string, place string, script bool) string 
 			s += fmt.Sprintf(", so `%s` is not found", lost)
 		}
 		return s
-	case f.Kind == "env" && f.Name == "PATH":
-		return "PATH lists folders in a different order, so a different version of a program gets used"
+	case f.Name == "PATH" && f.Kind == "env" && len(f.Drop) > 0:
+		return "PATH also has " + folders(f.Drop) + " where it fails, so a different version of a program gets used"
+	case f.Kind == "env" && f.Name == "PATH" && f.Good != nil && f.Bad != nil:
+		g, b := strings.Split(*f.Good, ":"), strings.Split(*f.Bad, ":")
+		if sameFolders(g, b) {
+			return "PATH lists folders in a different order, so a different version of a program gets used"
+		}
+		return "PATH has other folders where it fails, and needs the same ones in the same order as where it works"
 	case f.Kind == "env" && f.Bad == nil:
 		return f.Name + " is not set where it fails"
 	case f.Kind == "env" && f.Good == nil:
@@ -220,39 +299,21 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 	if f.Name == "PATH" && f.Kind == "env" {
 		value = fixed.Env["PATH"]
 	}
-	secret := f.Kind == "env" && (f.Hidden || value == hiddenValue || isSecret(f.Name, value))
 	switch f.Kind {
 	case "env":
-		if secret {
-			value = "<your value>"
-		}
-		shown := clean(value, 2000)
-		note := ""
-		if shown != value {
-			note = "\n       (part of the value cannot be shown here, so copy it from where it works)"
-		}
-		value = shown
-		if !shellName.MatchString(f.Name) {
-			// The name can come from someone else, and a shell or crontab could
-			// read it as a command.
-			if f.Good == nil {
-				// Some versions of env read such a name as an option, even quoted,
-				// so there is no line that is safe to paste.
-				if strings.HasPrefix(f.Name, "-") {
-					return "remove the variable " + shellQuote(f.Name) + " where the command starts"
-				}
-				return "run it like this:  env -u " + shellQuote(f.Name) + " your-command"
-			}
-			return "run it like this:  env -- " + shellQuote(f.Name+"="+value) + " your-command" + note
-		}
-		if f.Good == nil {
-			return "unset " + f.Name + "   (before the command)"
-		}
-		return envFix(f, place, value, lost, secret) + note
+		return envFix(f, place, value, lost, fixed)
 	case "cwd":
-		s := "cd " + shellQuote(clean(value, 2000)) + " && ...   (before the command)"
-		if p, err := resolve(fixed); err == nil && fixed.Script == "" && filepath.Dir(p) == value {
-			s += "\n       or, at the top of a shell script:  cd \"$(dirname \"$0\")\""
+		dir, note := shellValue(value)
+		s := "cd " + dir + " && ...   (before the command)" + note
+		if typed, p, err := program(fixed); err == nil && fixed.Script == "" && filepath.Dir(p) == value {
+			// $0 only leads to the script if it was found, and a name such as
+			// ./job.sh is not found from another folder.
+			top := "at the top of a shell script:  cd \"$(dirname \"$0\")\""
+			if filepath.IsAbs(typed) {
+				s += "\n       or, " + top
+			} else if full, note := shellValue(p); note == "" {
+				s += "\n       or run it as " + full + ", with this " + top
+			}
 		}
 		return s
 	case "umask":
@@ -262,22 +323,92 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 	case "tty":
 		return "tell the command not to ask, often with --yes, -y or --non-interactive\n       for a simple yes/no question:  yes | your-command"
 	case "command":
-		return "use the same command: " + clean(value, 200)
+		lines := strings.Split(strings.TrimRight(value, "\n"), "\n")
+		if len(lines) == 1 {
+			return "use the same command: " + clean(value, len(value))
+		}
+		s := "use the same command:"
+		for _, l := range lines {
+			s += "\n       " + clean(l, len(l))
+		}
+		return s
 	}
 	return ""
 }
 
-// envFix says how to set a variable where the command fails.
-func envFix(f Factor, place, value, lost string, secret bool) string {
+var sharedFunction = regexp.MustCompile(`^BASH_FUNC_(.*)(?:%%|\(\))$`)
+
+// envFix says how to set a variable where the command fails. People copy the
+// line, so it holds the exact value, or says that it does not.
+func envFix(f Factor, place, value, lost string, fixed Context) string {
+	secret := f.Hidden || value == hiddenValue || isSecret(f.Name, value)
+	if m := sharedFunction.FindStringSubmatch(f.Name); m != nil && f.Good != nil {
+		name := "the function"
+		if plainWord.MatchString(m[1]) {
+			name += " " + m[1]
+		}
+		return "define " + name + " in the script itself, because only bash passes a function on, and only to bash"
+	}
+	quoted, note := shellValue(value)
+	if secret {
+		value, quoted, note = "<your value>", "<your value>", ""
+	} else if note == tooLong {
+		value = missing
+	}
+	if !shellName.MatchString(f.Name) {
+		// The name can come from someone else, and a shell or crontab could
+		// read it as a command.
+		if f.Good == nil {
+			// Some versions of env read such a name as an option, even quoted,
+			// so there is no line that is safe to paste.
+			if strings.HasPrefix(f.Name, "-") {
+				return "remove the variable " + shellQuote(f.Name) + " where the command starts"
+			}
+			return "run it like this:  env -u " + shellQuote(f.Name) + " your-command"
+		}
+		if quoted == value { // the < in it is not for the shell
+			quoted = shellQuote(value)
+		}
+		return "run it like this:  env -- " + shellQuote(f.Name+"=") + quoted + " your-command" + note
+	}
+	if f.Good == nil {
+		return "unset " + f.Name + "   (before the command)"
+	}
+	export := "export " + f.Name + "=" + quoted
+	inScript := func(why string) string {
+		return why + ", so set it near the top of the script:\n       " + export + note
+	}
+	long := "" // the other notes are about shells
+	if note == tooLong {
+		long = note
+	}
 	switch place {
 	case "cron":
-		return fmt.Sprintf("add this line at the top of your crontab:\n       %s=%s", f.Name, value)
-	case "ssh":
-		if !secret {
-			value = shellQuote(value)
+		line, ok := crontabValue(value)
+		if !ok {
+			return inScript("a crontab cannot hold this value")
 		}
-		return fmt.Sprintf("add this line near the top of the script, since .bashrc and .zshrc do not load:\n       export %s=%s", f.Name, value)
+		return fmt.Sprintf("add this line at the top of your crontab:\n       %s=%s", f.Name, line) + long
+	case "busybox-cron":
+		if f.Name == "SHELL" {
+			return "add this line at the top of your crontab:\n       SHELL=" + clean(value, 300)
+		}
+		return inScript("BusyBox cron, as on Alpine, takes no variables in a crontab")
+	case "ssh":
+		return "add this line near the top of the script, since ssh does not load all of .bashrc or .zshrc:\n       " + export + note
 	case "github", "clean-ci":
+		if f.Name == "SHELL" && fixed.Script != "" {
+			// A step does not look at the SHELL variable.
+			shell := clean(filepath.Base(value), 100)
+			switch shell {
+			case "bash", "sh":
+				return "set the shell of the step:\n       shell: " + shell
+			}
+			return "set the shell of the step, and install it in an earlier step if the machine does not have it:\n       shell: " + shell + " {0}"
+		}
+		if has(f.Add, "") {
+			return "give the program with its folder, such as ./" + orThis(lost, "program")
+		}
 		if place == "clean-ci" && len(f.Add) > 0 {
 			what := "the program it needs"
 			if lost != "" {
@@ -292,22 +423,58 @@ func envFix(f Factor, place, value, lost string, secret bool) string {
 		if len(f.Add) > 0 && f.Name == "PATH" {
 			var l []string
 			for _, d := range f.Add {
-				l = append(l, fmt.Sprintf(`echo %s >> "$GITHUB_PATH"`, shellQuote(clean(d, 2000))))
+				if printable(d) {
+					l = append(l, fmt.Sprintf(`echo %s >> "$GITHUB_PATH"`, shellQuote(d)))
+				}
 			}
-			return "add a step before this one:\n       " + strings.Join(l, "\n       ")
+			if len(l) == len(f.Add) {
+				return "add a step before this one:\n       " + strings.Join(l, "\n       ")
+			}
 		}
 		if secret {
 			return fmt.Sprintf("add it to the step's env:\n       %s: ${{ secrets.%s }}", f.Name, f.Name)
 		}
-		return fmt.Sprintf("add it to the step's env:\n       %s: %q", f.Name, value)
+		if !utf8.ValidString(value) {
+			return inScript("a workflow file cannot hold this value")
+		}
+		// YAML reads "\n" and "\u202e" in double quotes the way Go writes them.
+		// GitHub looks for ${{ in it too.
+		yaml := strings.ReplaceAll(strconv.Quote(value), "${{", "${{ '${{' }}")
+		return fmt.Sprintf("add it to the step's env:\n       %s: %s", f.Name, yaml) + long
 	case "systemd":
+		if !utf8.ValidString(value) {
+			return inScript("a unit file cannot hold this value")
+		}
 		// systemd reads a single % as the start of a specifier.
-		return fmt.Sprintf("add to [Service]:\n       Environment=%q", strings.ReplaceAll(f.Name+"="+value, "%", "%%"))
+		return fmt.Sprintf("add to [Service]:\n       Environment=%s", strings.ReplaceAll(strconv.Quote(f.Name+"="+value), "%", "%%")) + long
 	}
-	if secret {
-		return "export " + f.Name + "=<your value>"
+	return export + note
+}
+
+func orThis(s, other string) string {
+	if s == "" {
+		return other
 	}
-	return "export " + f.Name + "=" + shellQuote(value)
+	return s
+}
+
+// crontabValue writes a value for a line such as NAME=value in a crontab. cron
+// takes quotes off, and spaces at the ends unless they are in quotes. Debian's
+// takes spaces off the end even then. ok is false when there is no way to
+// write it.
+func crontabValue(v string) (line string, ok bool) {
+	if !printable(v) || strings.HasSuffix(v, " ") {
+		return "", false
+	}
+	if v != "" && !strings.ContainsAny(v[:1], ` '"`) {
+		return v, true
+	}
+	for _, q := range []string{`"`, "'"} {
+		if !strings.Contains(v, q) {
+			return q + v + q, true
+		}
+	}
+	return "", false
 }
 
 func (p printer) report(r Report, recordedExit int, recordedErr string) {
@@ -353,8 +520,12 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 		p.f("To check for other problems too, give whynot the answer:  --input y\n")
 		return
 	case "same":
+		if recordedExit == 0 && len(r.Untested) == 0 {
+			p.f("%s there too: that setup is the same as this one (%s).\n", p.style("32", "It works"), runs(r.Runs))
+			return
+		}
 		if recordedExit == 0 {
-			p.f("%s there too: that setup is the same as this one.\n", p.style("32", "It should work"))
+			p.f("No clear answer. The command passed here, but part of that setup could not be recreated.\n")
 			break
 		}
 		p.f("Nothing whynot can test is different between the two runs.\n")
@@ -362,6 +533,9 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 		if r.Failure.TimedOut {
 			p.f("The command did not finish in time here, so there is nothing to compare against.\n")
 			p.f("If it is just slow, use a longer --timeout.\n")
+			if r.Failed.TTY[0] && lastPrompt(r.Failure.Output) != "" {
+				p.f("If it waits for an answer, give it one with --input.\n")
+			}
 		} else {
 			p.f("The command fails here too, so there is nothing to compare against.\n")
 			p.f("Get it working here first.\n")
@@ -373,8 +547,12 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 			p.f("\n%s\n", t)
 		}
 	case "bad-passes":
+		if recordedExit == 0 && !r.works(recordedExit) {
+			p.f("No clear answer. The command passed (%s), but part of that setup could not be recreated.\n", runs(r.Runs))
+			break
+		}
 		if recordedExit == 0 {
-			p.f("%s there too (%d test runs).\n", p.style("32", "It works"), r.Runs)
+			p.f("%s there too (%s).\n", p.style("32", "It works"), runs(r.Runs))
 			if r.BadPlace == "clean-ci" {
 				p.f("A real CI machine can still differ in its system and program versions.\n")
 			}
@@ -417,4 +595,24 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 	}
 	p.untested(r.Untested)
 	p.unchecked(r.Unchecked)
+}
+
+func runs(n int) string {
+	if n == 1 {
+		return "1 test run"
+	}
+	return fmt.Sprintf("%d test runs", n)
+}
+
+// works says if the command also works in a place where it was not recorded.
+// It does not count when part of that place could not be recreated.
+func (r Report) works(recordedExit int) bool {
+	return recordedExit == 0 && len(r.Untested) == 0 && (r.Status == "bad-passes" || r.Status == "same")
+}
+
+// about prints what is not certain about the setup that was tested.
+func (p printer) about(notes []string) {
+	for _, n := range notes {
+		p.f("\nNote: %s\n", clean(n, 2000))
+	}
 }

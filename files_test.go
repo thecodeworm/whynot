@@ -208,7 +208,7 @@ func TestOtherEncodingsAreKept(t *testing.T) {
 	}
 	b.whynot(side{env: []string{"DRINK=tea"}}, "record", "-o", "b.json", "--", "./job.sh", "caf\xe9")
 	out, code := b.whynot(side{}, "explain", "--yes", "g.json", "b.json")
-	if code != 0 || !strings.Contains(out, "DRINK is tea where it fails") || !strings.Contains(out, "cannot be shown here") {
+	if code != 0 || !strings.Contains(out, "DRINK is tea where it fails") || !strings.Contains(out, `export DRINK="$(printf 'caf\351')"`) {
 		t.Errorf("exit %d\n%s", code, out)
 	}
 	if out, _ := b.whynot(good, "diff", "g.json"); strings.Contains(out, "DRINK") || strings.Contains(out, "command") {

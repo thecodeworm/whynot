@@ -353,7 +353,11 @@ func FuzzRecording(f *testing.F) {
 				if status == "found" && len(factors) == 0 {
 					continue
 				}
-				pr.report(r, 1, output)
+				for _, place := range []string{"busybox-cron", "clean-ci", "github", "ssh", "systemd", "terminal", "cron"} {
+					if r.BadPlace = place; status == "found" || place == "cron" {
+						pr.report(r, 1, output)
+					}
+				}
 				_ = r.answer()
 			}
 		}

@@ -96,7 +96,7 @@ func TestRecordWithoutPath(t *testing.T) {
 	if out, code := run([]string{"PATH="}, "record", "-o", "bad.json", "--", "ls", "-d", "/"); code != 127 {
 		t.Errorf("empty PATH: exit %d\n%s", code, out)
 	}
-	if out, code := run([]string{"PATH=/usr/bin:/bin"}, "explain", "--yes", "good.json", "bad.json"); code != 0 {
+	if out, code := run([]string{"PATH=/usr/bin:/bin"}, "explain", "--yes", "good.json", "bad.json"); code != 0 || !strings.Contains(out, "PATH is set where it fails (empty)") {
 		t.Errorf("explain: exit %d\n%s", code, out)
 	}
 	if got := (system{goos: "darwin"}).defaultPath(); got != "/usr/bin:/bin" {
@@ -104,5 +104,24 @@ func TestRecordWithoutPath(t *testing.T) {
 	}
 	if got := fakeSystem(t, map[string]string{"lib/ld-musl-aarch64.so.1": ""}).defaultPath(); got != "/usr/local/bin:/bin:/usr/bin" {
 		t.Error("musl:", got)
+	}
+}
+
+func TestLimitThatCannotBeRecreated(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write("files.sh", "#!/bin/sh\n[ \"$(ulimit -n)\" -ge 300 ]\n")
+	b.whynot(side{setup: "ulimit -Sn 400"}, "record", "-o", "good.json", "--", "./files.sh")
+	b.whynot(side{setup: "ulimit -Sn 200"}, "record", "-o", "bad.json", "--", "./files.sh")
+	b.whynot(side{setup: "ulimit -Sn 400"}, "record", "-o", "also.json", "--", "sh", "-c", "exit 1")
+	if out, code := b.whynot(side{}, "explain", "--yes", "good.json", "bad.json"); code != 0 || !strings.Contains(out, "open-file limit is 200 where it fails, but 400") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	low := side{setup: "ulimit -n 250"}
+	if out, code := b.whynot(low, "explain", "--yes", "good.json", "bad.json"); code != 3 || !strings.Contains(out, "open-file limit: 400 vs 200 (this shell may set at most 250)") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if out, _ := b.whynot(low, "explain", "--yes", "good.json", "also.json"); !strings.Contains(out, "open-file limit: both had 400") {
+		t.Error(out)
 	}
 }

@@ -1,14 +1,172 @@
 package main
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 )
 
 // What a person copies has to hold the same value.
+func TestShellValue(t *testing.T) {
+	for _, v := range []string{"plain", "", "a b", "it's", "one\ntwo", "tab\tand \\n 50%\n'x'", "\n", "ends\n\n", "caf\xe9", "\x1b[31mred", "a\u202eb\u00a0", "日本\n語", "$(x) `y` $z\n!"} {
+		text, note := shellValue(v)
+		if !printable(text) {
+			t.Errorf("%q: %q can change a terminal", v, text)
+		}
+		shells := []string{"sh", "bash", "zsh"}
+		if note == needsBash {
+			shells = shells[1:]
+		}
+		for _, sh := range shells {
+			path, err := exec.LookPath(sh)
+			if err != nil {
+				continue
+			}
+			out, err := exec.Command(path, "-c", "export V="+text+"; printf '%s.' \"$V\"").Output()
+			if err != nil || string(out) != v+"." {
+				t.Errorf("%s: %q as %s gives %q, %v", sh, v, text, out, err)
+			}
+		}
+	}
+	if text, note := shellValue(strings.Repeat("x", 3000)); text != missing || note != tooLong {
+		t.Errorf("%.80q %q", text, note)
+	}
+}
+
 // Checked against cron on Debian 13 and cronie on Fedora 45.
+func TestCrontabValue(t *testing.T) {
+	for v, want := range map[string]string{
+		"a b": "a b", "50%": "50%", "it's \"ok\"": "it's \"ok\"", "a # b": "a # b", `a\`: `a\`,
+		"": `""`, "  x": `"  x"`, `"a" b`: `'"a" b'`, "'a'": `"'a'"`,
+		"x ": "none", "a\nb": "none", "\tx": "none", `"it's"`: "none",
+	} {
+		got, ok := crontabValue(v)
+		if !ok {
+			got = "none"
+		}
+		if got != want {
+			t.Errorf("%q: got %s, want %s", v, got, want)
+		}
+	}
+}
+
+func TestFixesForUnusualValues(t *testing.T) {
+	long := strings.Repeat("x", 3000)
+	for _, c := range []struct {
+		name, value, place, want string
+	}{
+		{"NOTE", "one\ntwo", "github", `NOTE: "one\ntwo"`},
+		{"NOTE", "one\ntwo", "systemd", `Environment="NOTE=one\ntwo"`},
+		{"NOTE", "one\ntwo\n", "terminal", `export NOTE=$'one\ntwo\n'`},
+		{"NOTE", "a ${{ b }}", "github", `NOTE: "a ${{ '${{' }} b }}"`},
+		{"NOTE", " a", "cron", `NOTE=" a"`},
+		{"NOTE", "a ", "cron", "export NOTE='a '"},
+		{"NOTE", long, "cron", "too long to show here"},
+		{"NOTE", long, "github", "too long to show here"},
+		{"BASH_FUNC_greet%%", "() {  echo hi }", "cron", "define the function greet in the script itself"},
+		{"BASH_FUNC_greet%%", "() {  echo hi }", "github", "define the function greet in the script itself"},
+		{"BASH_FUNC_$(x)%%", "() {  echo hi }", "ssh", "define the function in the script itself"},
+	} {
+		got := fix(Factor{Kind: "env", Name: c.name, Good: ptr(c.value)}, c.place, Context{}, "")
+		if !strings.Contains(got, c.want) || strings.Contains(got, long) {
+			t.Errorf("%s for %.20q: %.300s", c.place, c.value, got)
+		}
+	}
+	shell := Factor{Kind: "env", Name: "SHELL", Good: ptr("/usr/bin/zsh"), Bad: ptr("/bin/bash")}
+	if got := fix(shell, "github", Context{Script: "true"}, ""); !strings.Contains(got, "shell: zsh {0}") || !strings.Contains(got, "install it") {
+		t.Error(got)
+	}
+	shell.Good = ptr("/bin/bash")
+	if got := fix(shell, "clean-ci", Context{Script: "true"}, ""); !strings.HasSuffix(got, "\n       shell: bash") {
+		t.Error(got)
+	}
+	command := strings.Repeat("a", 500) + " END\nsecond line"
+	if got := fix(Factor{Kind: "command", Good: &command}, "terminal", Context{}, ""); !strings.Contains(got, " END\n       second line") {
+		t.Error(got)
+	}
+}
+
+func TestPathCauses(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write("old/tool", "#!/bin/sh\nexit 1\n")
+	b.write("new/tool", "#!/bin/sh\nexit 0\n")
+	b.write("tool2", "#!/bin/sh\nexit 0\n")
+	b.write("job.sh", "#!/bin/sh\ntool\n")
+	b.write("job2.sh", "#!/bin/sh\ntool2\n")
+	for _, c := range []struct {
+		script, good, bad string
+		want              []string
+	}{
+		{"./job.sh", "@/new:/usr/bin:/bin", "@/old:@/new:/usr/bin:/bin", []string{"PATH also has @/old where it fails", "export PATH=@/new:/usr/bin:/bin"}},
+		{"./job.sh", "@/new:@/old:/usr/bin:/bin", "@/old:@/new:/usr/bin:/bin", []string{"PATH lists folders in a different order"}},
+		{"./job2.sh", "/usr/bin:/bin:", "/usr/bin:/bin", []string{"PATH is missing the current folder (an empty part), so `tool2` is not found", "export PATH=/usr/bin:/bin:\n"}},
+	} {
+		at := func(s string) string { return strings.ReplaceAll(s, "@", b.dir) }
+		b.whynot(side{env: []string{"PATH=" + at(c.good)}}, "record", "-o", "good.json", "--", c.script)
+		b.whynot(side{env: []string{"PATH=" + at(c.bad)}}, "record", "-o", "bad.json", "--", c.script)
+		out, code := b.whynot(side{}, "explain", "--yes", "good.json", "bad.json")
+		for _, w := range c.want {
+			if code != 0 || !strings.Contains(out, at(w)) {
+				t.Errorf("%s with %s: exit %d, missing %q\n%s", c.script, c.bad, code, w, out)
+			}
+		}
+	}
+	mixed := Factor{Kind: "env", Name: "PATH", Good: ptr("/a:/b"), Bad: ptr("/b:/c")}
+	if got := (printer{}).cause(mixed, "", "cron", false); strings.Contains(got, "order, so") {
+		t.Error(got)
+	}
+}
+
 // A script that reads its next result from a list, so that luck can be planned.
+func TestLuckIsNotProof(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write("job.sh", "#!/bin/sh\nread -r r rest < list || exit 0\necho \"$rest\" > list\nexit \"${r:-0}\"\n")
+	for name, c := range map[string]struct {
+		results string
+		found   bool
+	}{
+		// works, fails, works with everything, then the check: works, fails.
+		"passes every other time": {"0 1 0 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1 0 1", false},
+		"lucky at first":          {"0 1 0 0 1 1 1 0 1 0 0 1", false},
+		"lucky for long":          {"0 1 0 0 1 1 0 1 0 0 1 1 0 0", false},
+		"never fails to fail":     {"0 1 0 0 1 1 0 1 0 0 1 1 0 0 1 0 1 1 0", true},
+	} {
+		b.write("list", "0\n")
+		b.whynot(side{env: []string{"FOO=1"}}, "record", "-o", "good.json", "--", "./job.sh")
+		b.write("list", "1\n")
+		b.whynot(side{}, "record", "-o", "bad.json", "--", "./job.sh")
+		b.write("list", c.results+"\n")
+		out, _ := b.whynot(side{}, "explain", "--yes", "good.json", "bad.json")
+		if strings.Contains(out, "Proof:") != c.found || strings.Contains(out, "gave different results") == c.found {
+			t.Errorf("%s:\n%s", name, out)
+		}
+	}
+}
+
 // The same setup is no reason to promise anything without a try.
+func TestSameSetupIsTried(t *testing.T) {
+	t.Parallel()
+	if systemZone() != "UTC" {
+		t.Skip("this machine's time zone is never the same as in CI")
+	}
+	b := newBox(t)
+	b.write(".git/HEAD", "")
+	shell := "/bin/bash"
+	if !executable(shell) {
+		shell = "/bin/sh"
+	}
+	ci := side{setup: "umask 022", env: []string{"CI=true", "GITHUB_ACTIONS=true", "LANG=C.UTF-8", "SHELL=" + shell,
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}}
+	if out, code := b.whynot(ci, "ci", "--yes", "--", "true"); code != 0 || !strings.Contains(out, "It works there too: that setup is the same as this one (1 test run)") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if out, code := b.whynot(ci, "ci", "--yes", "--", "false"); code != 3 || !strings.Contains(out, "fails here too") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
 func TestClueOnlyNamesPrograms(t *testing.T) {
 	f := failing{code: 1, c: Context{Cwd: "/", Env: map[string]string{"PATH": "/usr/bin:/bin"}}}
 	for output, want := range map[string]string{

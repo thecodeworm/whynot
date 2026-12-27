@@ -50,6 +50,19 @@ func TestHelpForEveryCommand(t *testing.T) {
 	}
 }
 
+func TestHelpForAnUnknownCommand(t *testing.T) {
+	b := newBox(t)
+	if out, code := b.whynot(side{}, "help", "bogus"); code != 2 || !strings.Contains(out, `unknown command "bogus"`) {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+	if _, code := b.whynot(side{}, "help", "cron", "ssh"); code != 2 {
+		t.Errorf("two names: exit %d", code)
+	}
+	if out, code := b.whynot(side{}, "help", "cron"); code != 0 || !strings.Contains(out, "whynot cron [options]") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
 func TestJSON(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)

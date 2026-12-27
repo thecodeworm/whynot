@@ -7,6 +7,8 @@ import (
 	"testing"
 )
 
+const noteJob = "#!/bin/sh\n[ \"$(printf '%s\\n' \"$NOTE\" | wc -l)\" -eq 2 ]\n"
+
 // Each case is a common "works in my terminal" failure, checked in the place
 // where it usually shows up.
 func TestPlaces(t *testing.T) {
@@ -31,6 +33,31 @@ func TestPlaces(t *testing.T) {
 			side{cwd: "proj"},
 			[]string{"cron", "--yes", "--", "@/proj/job.sh"}, 1,
 			[]string{"it runs in @ instead of @/proj", "cd @/proj && ...", `cd "$(dirname "$0")"`}},
+		{"cron: script reads a file next to it, and has a short name",
+			map[string]string{"proj/job.sh": "#!/bin/sh\ncat config.txt\n", "proj/config.txt": "x"},
+			side{cwd: "proj"},
+			[]string{"cron", "--yes", "--", "./job.sh"}, 1,
+			[]string{"cd @/proj && ...", `or run it as @/proj/job.sh, with this at the top of a shell script:  cd "$(dirname "$0")"`}},
+		{"cron: no home folder, so it was not really tested",
+			nil, side{env: []string{"HOME=/no/such/home"}},
+			[]string{"cron", "--yes", "--", "true"}, 3,
+			[]string{"No clear answer", "could not be recreated", "Differences whynot cannot test here", "/no/such/home (not both"}},
+		{"ci -c: the shell of a step",
+			nil, side{env: []string{"SHELL=/bin/sh"}},
+			[]string{"ci", "--yes", "-c", `[ "${0##*/}" = sh ]`}, 1,
+			[]string{"set the shell of the step", "shell: sh"}},
+		{"ci: a value with a line break",
+			map[string]string{"job.sh": noteJob}, side{env: []string{"NOTE=one\ntwo"}},
+			[]string{"ci", "--yes", "--", "./job.sh"}, 1,
+			[]string{`NOTE: "one\ntwo"`}},
+		{"ssh: a value with a line break",
+			map[string]string{"job.sh": noteJob}, side{env: []string{"NOTE=one\ntwo"}},
+			[]string{"ssh", "--yes", "--", "./job.sh"}, 1,
+			[]string{`export NOTE="$(printf 'one\ntwo')"`}},
+		{"cron: a value with a line break",
+			map[string]string{"job.sh": noteJob}, side{env: []string{"NOTE=one\ntwo"}},
+			[]string{"cron", "--yes", "--", "./job.sh"}, 1,
+			[]string{"in a crontab|a crontab cannot hold this value", "so set it near the top of the script", `export NOTE="$(printf 'one\ntwo')"`}},
 		{"cron: bash syntax in a script with no #! line",
 			map[string]string{"job.sh": "cat <(echo hi)\n"},
 			side{env: []string{"SHELL=/bin/bash"}},
@@ -89,7 +116,11 @@ func TestPlaces(t *testing.T) {
 				t.Errorf("exit %d, want %d", code, c.code)
 			}
 			for _, w := range c.want {
-				if w = strings.ReplaceAll(w, "@", b.dir); !strings.Contains(out, w) {
+				found := false
+				for _, or := range strings.Split(strings.ReplaceAll(w, "@", b.dir), "|") {
+					found = found || strings.Contains(out, or)
+				}
+				if !found {
 					t.Errorf("missing %q", w)
 				}
 			}
