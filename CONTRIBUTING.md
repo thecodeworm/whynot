@@ -7,22 +7,59 @@ Open an issue with the smallest script that shows it.
 
 1. Pick a [good first issue](https://github.com/thecodeworm/whynot/contribute).
    Each one names the file to change and how to test it.
-2. Comment that you want it, so two people do not do the same work. You will be
-   assigned. If you go quiet for two weeks, someone else can take it.
+2. Comment that you want it, and **wait until you are assigned**. If you go quiet
+   for two weeks, someone else can take it.
 3. Stuck? Ask on the issue, or open a draft pull request. Half-done is fine.
 
-These issues are **only for people with no merged pull request here yet**, and
-a check on each pull request enforces that. Take one at a time. After your first,
+Good first issues are **only for people with no merged pull request here yet**, and
+a check on each pull request enforces that. After your first,
 move on to [help wanted](https://github.com/thecodeworm/whynot/labels/help%20wanted).
 
 Using AI is fine. You must have run the tests and be able to explain the change.
 
-## Changing the code
+## Get assigned before you open a pull request
+
+- **Every pull request needs an issue that is assigned to you.** Comment on the
+  issue first, and start when a maintainer assigns you. No issue for it yet? Open one.
+- Take one issue at a time. Ask for the next when your pull request is merged
+  or closed.
+- A pull request without an assigned issue, or for an issue that someone else
+  has, may be closed without a review. This keeps two people from doing the
+  same work.
+
+This does not apply to maintainers and Dependabot.
+
+## Set up
+
+You need Git, and either Docker or [Go](https://go.dev/dl/) 1.26 or newer. On
+Windows, use WSL, because whynot does not run on Windows.
+
+Fork the repository on GitHub, then:
 
 ```
-go test ./...        # with Go
+git clone https://github.com/YOUR-NAME/whynot.git
+cd whynot
 ./build.sh test      # with only Docker; also runs on your Mac if you have one
+go test ./...        # or this, with Go
 ```
+
+There is nothing else to install. Go downloads the two small libraries whynot
+uses. To try your change, run `go build` and then `./whynot`, or `./build.sh`
+and look in `dist/`.
+
+## Changing the code
+
+Run these before you push. `./build.sh test` does all but the last one:
+
+```
+gofmt -l *.go              # must print nothing; gofmt -w *.go fixes it
+go vet ./...
+go test ./...
+shellcheck action/*.sh     # only if you changed a shell script there
+```
+
+GitHub runs the same checks on your pull request, on Linux and macOS. A
+maintainer may have to approve the first run.
 
 - Every fix needs a test that fails without it. Most are a few lines in the
   table in `places_test.go`: a script, the setup it runs in, and the answer.
@@ -31,6 +68,26 @@ go test ./...        # with Go
 
 whynot must never guess. If it cannot prove a cause by running the command, it
 says so, or labels it a clue.
+
+## Branches and pull requests
+
+- Work on a branch, not on `main`. Name it after the kind of change and the
+  issue: `fix/36-missing-path`, `feat/38-diff-json`, `test/50-completion` or
+  `docs/45-json-output`.
+- Write `Fixes #36` in the description, so the issue closes when it is merged.
+- Fill in the checklist, and say which commands you ran.
+- If you changed what people see, update the README, `man/whynot.1` and
+  `CHANGELOG.md` too.
+- After a review, push new commits to the same branch. Do not open a second
+  pull request.
+
+## How hard is it?
+
+| Label | What to expect | In ECWoC |
+| --- | --- | --- |
+| `difficulty: easy` | a small change in one or two places | Level 1 |
+| `difficulty: medium` | several places, or some digging first | Level 2 |
+| `difficulty: hard` | a big change, or needs deep knowledge of a system | Level 3 |
 
 ## Where things are
 

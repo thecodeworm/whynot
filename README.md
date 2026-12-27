@@ -55,6 +55,30 @@ whynot ssh -- ./check.sh         # over ssh or su, where .bashrc does not load
 
 These imitate each place on your own machine. Nothing connects anywhere.
 
+For example, `report.sh` runs `node --version`. It works in the terminal, because
+`.bashrc` loads nvm. cron does not read `.bashrc`:
+
+```
+$ ./report.sh
+v24.1.0
+$ whynot cron --yes -- /home/sam/report.sh
+4 differences found. 1 causes the failure:
+
+  x PATH is missing /home/sam/.nvm/versions/node/v24.1.0/bin, so `node` is not found
+
+The error it gives (exit 127):
+  | /home/sam/report.sh: 2: node: not found
+
+Why: PATH comes from ~/.bashrc line 2. Only a terminal loads that file.
+Why: That folder belongs to one version from nvm. Update the path when you change version.
+
+Proof: fixed it and nothing else, and the command passed (11 test runs)
+
+Fix:
+     - add this line at the top of your crontab:
+       PATH=/usr/bin:/bin:/home/sam/.nvm/versions/node/v24.1.0/bin
+```
+
 **It works in one place and fails in another.** Record it in both, then ask:
 
 ```
@@ -211,8 +235,25 @@ them. Nothing is ever sent anywhere.
 With Go: `go build`. With only Docker: `./build.sh`, then look in `dist/`.
 Run the tests with `./build.sh test`.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to help out. The best thing to send is a
-failure whynot could not explain.
+## Contributing
+
+New to open source, or here from a program such as Elite Coders Winter of Code
+(ECWoC)? You are welcome. With Docker running, three commands get you started,
+and you do not need Go:
+
+```
+git clone https://github.com/thecodeworm/whynot.git
+cd whynot
+./build.sh test
+```
+
+1. Read [CONTRIBUTING.md](CONTRIBUTING.md).
+2. Pick something from the [Issues tab](https://github.com/thecodeworm/whynot/issues).
+   [Good first issues](https://github.com/thecodeworm/whynot/contribute) are saved
+   for your first pull request here.
+3. Comment on it, and wait to be assigned before you open a pull request.
+
+No time for code? The best thing to send is a failure whynot could not explain.
 
 ## How it works
 

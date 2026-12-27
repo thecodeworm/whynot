@@ -1,2 +1,14 @@
+# What go build and build.sh make
+/whynot
 /dist/
 /.cache/
+
+# Tests and coverage
+*.test
+*.out
+
+# Editors and systems
+.DS_Store
+.idea/
+.vscode/
+*.swp
