@@ -114,6 +114,9 @@ says so, or labels it a clue.
 Update `CHANGELOG.md` and the default `version` in `action.yml`, then push a tag
 such as `v0.3.0`. GitHub Actions tests, builds, signs and publishes it.
 
+A published release can never be changed, so it stays a draft until the files are
+signed. If a job fails before that, run the failed jobs again.
+
 When the release is out, move the tag people use the action with:
 `git tag -f v0 v0.3.0 && git push -f origin v0`.
 

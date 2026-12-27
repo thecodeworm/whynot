@@ -1,5 +1,7 @@
 # Pushing a tag like v0.2.0 tests, builds, signs and publishes a release.
 # A moving tag like v0, which the GitHub Action is used with, does not.
+# If a job fails, run the failed jobs again: nobody sees the release until the
+# last step.
 name: release
 on:
   push:
@@ -10,8 +12,28 @@ concurrency: # never two releases at once, and never stop one halfway
   group: release
   cancel-in-progress: false
 jobs:
+  # This stops mistakes, not attacks: a tag on another commit brings its own copy
+  # of this file. The Homebrew tap checks the commit again before it updates.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: The tag must be on main, and be the version the action downloads
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          grep -qxF "    default: $GITHUB_REF_NAME" action.yml
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - run: go test -count=1 ./...
   # Run the tagged code on Apple Silicon before publishing a Mac binary.
   macos-arm64:
+    needs: check
     runs-on: macos-26
     timeout-minutes: 10
     steps:
@@ -25,6 +47,7 @@ jobs:
       - run: go test -count=1 ./...
       - run: CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/whynot" .
       - run: action/test.sh "$RUNNER_TEMP/whynot" --offline
+  # Only this job can sign and publish, so it runs no tests.
   release:
     needs: macos-arm64
     runs-on: ubuntu-latest
@@ -42,12 +65,8 @@ jobs:
         with:
           go-version: stable
           cache: false # a release should not trust a shared cache
-      - name: The tag must be on main, and be the version the action downloads
-        run: |
-          git merge-base --is-ancestor HEAD origin/main
-          grep -qxF "    default: $GITHUB_REF_NAME" action.yml
-      - run: go test -count=1 ./...
-      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+      - name: Build the files and upload them to a draft release
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.7
           args: release --clean
@@ -55,6 +74,18 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # v0 can point at the same commit, so say which tag this is.
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - name: Sign where the files came from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: dist/checksums.txt
+      - name: Publish the draft, if it holds exactly the signed files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --dir "$RUNNER_TEMP/draft"
+          cd "$RUNNER_TEMP/draft"
+          cmp "$GITHUB_WORKSPACE/dist/checksums.txt" checksums.txt
+          sha256sum --check --strict checksums.txt
+          test "$(find . -type f | wc -l)" = "$(($(wc -l < checksums.txt) + 1))" # nothing extra
+          gh release edit "$GITHUB_REF_NAME" --draft=false --tag "$GITHUB_REF_NAME" --verify-tag

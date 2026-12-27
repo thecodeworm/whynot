@@ -17,5 +17,13 @@ checksum:
 changelog:
   use: github-native
 release:
+  prerelease: auto # v1.0.0-rc.1 must not become the latest release
+  # A published release can never be changed. release.yml signs the files first,
+  # then publishes. Until then, running it again fills the same draft.
+  draft: true
+  use_existing_draft: true
+  replace_existing_artifacts: true
+  preflight:
+    fail_on_error: true # stop if this version is already published
   extra_files:
     - glob: man/whynot.1
