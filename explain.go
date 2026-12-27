@@ -410,7 +410,10 @@ func narrowPath(e *experiment, bad Context, causes []Factor, i int) Factor {
 	return f
 }
 
+var nodeSpawn = regexp.MustCompile(`Error: spawn ([\w.+-]+) ENOENT(?:\s|$)`)
+
 var notFound = []*regexp.Regexp{
+	nodeSpawn,
 	regexp.MustCompile(`fish: Unknown command: ([\w.+-]+)`),
 	regexp.MustCompile(`command not found: ([\w.+-]+)`),
 	regexp.MustCompile(`([\w.+-]+): (?:command )?not found`),

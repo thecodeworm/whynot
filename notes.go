@@ -129,6 +129,9 @@ func clue(output string) string {
 	if bashOnly.MatchString(output) {
 		return "that error is what sh says about bash syntax. Try #!/bin/bash as the first line of the script."
 	}
+	if m := nodeSpawn.FindStringSubmatch(output); m != nil {
+		return fmt.Sprintf("`%s` could not be started: Node's ENOENT can mean the program is missing or its working folder does not exist.", m[1])
+	}
 	for _, re := range notFound {
 		if m := re.FindStringSubmatch(output); m != nil {
 			return fmt.Sprintf("`%s` is not installed there, or its folder is not in PATH.", m[1])

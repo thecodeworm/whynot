@@ -3,6 +3,12 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0,
 a minor version may change how commands behave.
 
+## Unreleased
+
+### Fixed
+- `whynot` recognizes Node `spawn` errors with `ENOENT` without assuming that
+  the program is missing; the working folder may be the cause too.
+
 ## 0.5.1 - 2026-12-26
 
 ### Changed

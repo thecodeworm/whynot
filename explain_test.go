@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLostProgram(t *testing.T) {
 	b := newBox(t)
@@ -21,5 +24,30 @@ func TestLostProgram(t *testing.T) {
 	}
 	if got := lostProgram("fish: Unknown command: fakemissing", fixed); got != "" {
 		t.Errorf("program missing in both setups: got %q", got)
+	}
+	b.write("faketool", "#!/bin/sh\nexit 0\n")
+	if got := lostProgram("Error: spawn faketool ENOENT", fixed); got != "faketool" {
+		t.Errorf("Node spawn error: got %q, want faketool", got)
+	}
+}
+
+func TestNodeSpawnClue(t *testing.T) {
+	got := clue("Error: spawn faketool ENOENT")
+	for _, want := range []string{"`faketool`", "working folder", "Node's ENOENT can mean"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("clue = %q, want it to contain %q", got, want)
+		}
+	}
+	if strings.Contains(got, "is not installed there") {
+		t.Errorf("clue guesses the program is missing: %q", got)
+	}
+
+	for _, output := range []string{
+		"Error: ENOENT: no such file or directory, open 'x.txt'",
+		"Error: spawn /opt/app/run ENOENT",
+	} {
+		if got := clue(output); got != "" {
+			t.Errorf("clue(%q) = %q, want no program clue", output, got)
+		}
 	}
 }
