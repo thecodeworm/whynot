@@ -83,11 +83,11 @@ says so, or labels it a clue.
 
 ## How hard is it?
 
-| Label | What to expect | In ECWoC |
-| --- | --- | --- |
-| `difficulty: easy` | a small change in one or two places | Level 1 |
-| `difficulty: medium` | several places, or some digging first | Level 2 |
-| `difficulty: hard` | a big change, or needs deep knowledge of a system | Level 3 |
+| Label | What to expect |
+| --- | --- |
+| `difficulty: easy` | a small change in one or two places |
+| `difficulty: medium` | several places, or some digging first |
+| `difficulty: hard` | a big change, or needs deep knowledge of a system |
 
 ## Where things are
 
