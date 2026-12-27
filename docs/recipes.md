@@ -55,42 +55,6 @@ hook that passes in your terminal can fail there. Commit from your terminal,
 then from your editor, and run `whynot explain`. `exec` passes your command's
 exit code on to git.
 
-## Docker
-
-Run this from the folder with your code:
-
-```
-docker run --rm \
-  -v "$PWD":/work -w /work \
-  -v "$(command -v whynot)":/usr/local/bin/whynot:ro \
-  --user "$(id -u):$(id -g)" \
-  python:3.12 \
-  whynot env -o /work/container.json
-
-whynot diff container.json
-```
-
-Replace `python:3.12` with your own image. The first command saves the
-container's setup and runs nothing. `diff` then compares it with your own
-shell. `--user` keeps the file yours, because a saved setup is readable only
-by its owner.
-
-## GitLab CI
-
-Put `whynot env` at the top of the job whose failure you want to see:
-
-```yaml
-test:
-  script:
-    - curl -fLo whynot https://github.com/thecodeworm/whynot/releases/latest/download/whynot-linux-amd64
-    - chmod +x whynot
-    - ./whynot env
-    - ./test.sh
-```
-
-The job log then shows the runner's folder, PATH and variables before your
-command runs.
-
 ## Before you share
 
 A saved setup, and the output of `whynot env`, can hold private details: your
