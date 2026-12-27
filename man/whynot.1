@@ -1,4 +1,4 @@
-.Dd December 26, 2026
+.Dd December 27, 2026
 .Dt WHYNOT 1
 .Os
 .Sh NAME
@@ -89,7 +89,7 @@ The GitHub Action uses it.
 .It Cm list
 Show recordings, newest first.
 .It Cm clean
-Delete all recordings.
+Delete all recordings, also damaged ones.
 .It Cm completion
 Print tab completion for a shell.
 .It Cm help
@@ -120,6 +120,7 @@ Print JSON.
 .It Fl -input Ar text
 Type this when the command asks a question.
 Can be given more than once.
+Answers of 4 or more characters are hidden in the output.
 .It Fl -setup Ar saved
 For
 .Cm summary :
@@ -141,6 +142,10 @@ The default is 100.
 .It Ev WHYNOT_DIR
 Where to keep recordings, instead of
 .Pa ~/.whynot .
+Use a folder that holds nothing else, and
+.Nm
+makes it private.
+Recordings in it that belong to another account are left out.
 .It Ev NO_COLOR
 Turn off color.
 .El
@@ -179,3 +184,13 @@ Find out why a cron job fails when the same command works here:
 .Xr crontab 5
 .Pp
 .Lk https://github.com/thecodeworm/whynot
+.Sh CAVEATS
+Secrets are recognized by pattern, so some can be missed.
+.Pp
+.Cm record
+keeps SIGHUP and SIGINT ignored for the command if they were, as with
+.Xr nohup 1 .
+Any other signal that was ignored gets its normal effect back.
+.Pp
+On a Mac, a program that a test run starts in its own session keeps running
+after it.

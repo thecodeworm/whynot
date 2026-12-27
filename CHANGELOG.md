@@ -5,7 +5,42 @@ a minor version may change how commands behave.
 
 ## Unreleased
 
+### Security
+- `cron`, `ci`, `ssh` and `summary` hide a variable that holds a copy of a secret
+  from another one. `record`, `env` and `diff` already did.
+- Secrets inside a longer value are found, such as `password=...` in connection
+  settings and `Authorization: Basic ...`, and so are copies of just that part.
+- More is hidden in error messages: any kind of `Authorization`, API key headers
+  and options, cookies, and passwords with spaces in them. Color codes or the
+  words "not found" in the same line no longer keep a secret from being hidden.
+- What you give with `--input` is hidden when the command repeats it.
+- A secret that is not valid UTF-8 made whynot crash and print it.
+- Before running a recording you give as a file, whynot names variables in it that
+  can run other code, such as `BASH_ENV`, `LD_PRELOAD` and an unusual `SHELL`. It
+  also shows code line by line, so a second command cannot look like a comment.
+- A fix never puts a strange variable name where a shell or crontab could run it.
+- If others could write to the folder in `WHYNOT_DIR`, whynot makes it private when
+  it holds only recordings. Recordings of another account in it are left out.
+- `whynot clean` also deletes damaged recordings, which can still hold something
+  private.
+- `--json` and saved recordings write invisible and control characters as `\u202e`,
+  so that printing them cannot change your terminal or the text around them.
+
 ### Fixed
+- `whynot record` runs `./job.sh` by that name, not by its full path. A script that
+  looks at `$0` could pass or fail only because of whynot.
+- A program made for another kind of machine gives exit code 126 and an error. It
+  was run as a script.
+- whynot skips programs in PATH that your account may not run, as shells do.
+- In a terminal, `whynot record` passes on Ctrl-C and Ctrl-\ signals that were sent
+  to whynot alone.
+- Closing the terminal while whynot tests a command ends the test run too. On Linux,
+  so do programs that the command started in a session of their own.
+- `whynot record -o` replaces the file in one step. When it could not make the file
+  private, it left it empty.
+- Text that is not UTF-8 is kept exactly in recordings, so the answer is right. It is
+  in a new `raw` field. A fix says when it cannot show a value in full.
+- `whynot diff`, `explain` and `summary` refuse a named pipe. They waited forever.
 - `whynot` recognizes Node `spawn` errors with `ENOENT` without assuming that
   the program is missing; the working folder may be the cause too. Thanks to
   @Lazorisnotgood, in #79.

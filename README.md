@@ -180,7 +180,9 @@ whynot checks all of these and proves which one it is.
 ## Careful: it runs your command many times
 
 Often 10 to 40 times. Do not use `explain` or `cron` on a deploy, a payment, or
-anything that should happen once. whynot asks before running anything.
+anything that should happen once. whynot asks before running anything, and shows
+the whole command. For a recording you give as a file, it also names variables
+in it that can run other code, such as `BASH_ENV` and `LD_PRELOAD`.
 `--list` only shows the differences and runs nothing.
 
 ## What it checks
@@ -205,6 +207,11 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   runs get no input.
 - **Keep the exact order of errors and output** when `record` sends both to one
   file. Nothing is lost, but a line can land slightly early or late.
+- **Keep every ignored signal.** `record` keeps what `nohup` does, and an ignored
+  Ctrl-C. If a script ignores another signal first, as with `trap '' PIPE`, the
+  command gets it back.
+- **End everything a test run starts, on a Mac.** A program that moves to its own
+  session, as daemons do, keeps running after the test. On Linux whynot ends it.
 - **Run on Windows.**
 
 ## In scripts
@@ -223,12 +230,16 @@ Add `--yes` to skip the question and `--json` for output a program can read.
 ## Secrets
 
 Values that look like passwords, tokens or keys are never saved or printed.
-That goes for variables, and for error messages. It works by pattern, so it can
-miss some. The command itself is saved as you typed it. Check a recording before you share it, and only run `explain` on
-recordings you trust, because it runs the command inside them.
+That goes for variables, for copies of a secret in other variables, and for error
+messages. What you type with `--input` is hidden too. It works by pattern, so it
+can miss some. The command itself is saved as you typed it. Check a recording
+before you share it, and only run `explain` on recordings you trust, because it
+runs the command inside them.
 
 Recordings stay in `~/.whynot`, readable only by you. `whynot clean` deletes
-them. Nothing is ever sent anywhere.
+them. Nothing is ever sent anywhere. If you set `WHYNOT_DIR`, give whynot a
+folder of its own: it makes that folder private, and leaves out recordings that
+belong to another account.
 
 ## Build
 

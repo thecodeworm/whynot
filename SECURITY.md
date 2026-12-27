@@ -13,4 +13,5 @@ Known limits:
 - The command itself is saved as typed. whynot warns when it looks like it holds
   a secret.
 - `whynot explain` runs the command inside a recording. Only use recordings you
-  trust, just as you would with a script.
+  trust, just as you would with a script. Before it asks, whynot names variables
+  in a recording file that can run other code, but it cannot know them all.
