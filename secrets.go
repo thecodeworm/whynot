@@ -169,7 +169,7 @@ func valueEnd(l string, start int, name, sep string) int {
 		inURL := strings.LastIndexAny(l[:start], "?&") > strings.LastIndexAny(l[:start], " \t\"'")
 		if spaces := strings.Contains(name, "pass") || strings.Contains(name, "secret") || strings.Contains(name, "cookie") || name == "pwd"; spaces && !inURL {
 			for n < len(value) {
-				rest := strings.TrimLeft(value[n:], " \t\r")
+				rest := strings.TrimLeft(value[n:], blanks)
 				if nextField.MatchString(rest) {
 					break
 				}
@@ -238,8 +238,10 @@ func endsWord(s string) bool {
 	return s == "" || strings.IndexByte(" \t\r,;)}]&|:<>\"'`\\", s[0]) >= 0
 }
 
+const blanks = " \t\r\n\f\v"
+
 func wordEnd(s string) int {
-	if i := strings.IndexAny(s, " \t\r\n\f\v"); i >= 0 {
+	if i := strings.IndexAny(s, blanks); i >= 0 {
 		return i
 	}
 	return len(s)

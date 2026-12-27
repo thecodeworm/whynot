@@ -117,6 +117,7 @@ func TestHideSecrets(t *testing.T) {
 		"GET https://x/?token=abc: 404 for me":                    "GET https://x/?token=" + h + " 404 for me",
 		"\x1b[31mpass\x1b[0mword=swordfish":                       "password=" + h,
 		"using hunter2\x1b[1mhunter2\x1b(B\x1b[m now":             "using " + h + " now",
+		"password=abc123 \fxyz":                                   "password=" + h, // this once took forever
 		"cannot log in with pa55word":                             "cannot log in with " + h,
 		"token: line three was abc":                               "token: " + h,
 
