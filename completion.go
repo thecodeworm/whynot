@@ -7,7 +7,11 @@ const runWords = "--yes --list --json --input --timeout --max-runs"
 
 var completions = map[string]string{
 	"bash": `_whynot() {
-  local cur=${COMP_WORDS[COMP_CWORD]} words
+  local cur=${COMP_WORDS[COMP_CWORD]} words i
+  # After -- comes a command, with options of its own.
+  for ((i = 2; i < COMP_CWORD; i++)); do
+    if [ "${COMP_WORDS[i]}" = -- ]; then COMPREPLY=(); return; fi
+  done
   if [ "$COMP_CWORD" = 1 ]; then
     words="` + commandWords + `"
   else
@@ -28,6 +32,11 @@ complete -o default -F _whynot whynot`,
 	"zsh": `#compdef whynot
 _whynot() {
   local -a words_
+  # After -- comes a command, with options of its own.
+  if (( ${words[(i)--]} < CURRENT )); then
+    _files
+    return
+  fi
   if (( CURRENT == 2 )); then
     words_=(` + commandWords + `)
   else
@@ -58,6 +67,11 @@ complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain list" -l 
 complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l input -x -d "Answer to type"
 complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l timeout -x -d "Limit for each run"
 complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l max-runs -x -d "Most runs to try"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh record" -s c -x -d "Shell code to run"
+complete -c whynot -n "__fish_seen_subcommand_from record env" -s o -r -d "File to save to"
+complete -c whynot -n "__fish_seen_subcommand_from summary" -l setup -r -d "Setup saved where it works"
+complete -c whynot -n "__fish_seen_subcommand_from summary" -l exit -x -d "Exit code to report"
+complete -c whynot -n "__fish_seen_subcommand_from help" -f -a "` + commandWords + `"
 complete -c whynot -n "__fish_seen_subcommand_from completion" -f -a "bash zsh fish"`,
 }
 
