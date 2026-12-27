@@ -27,10 +27,16 @@ jobs:
           # shellcheck disable=SC2016
           query='query($owner: String!, $name: String!, $pr: Int!) {
             repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+              state
               labels(first: 50) { nodes { name } }
               closingIssuesReferences(first: 20) { nodes { number repository { nameWithOwner } labels(first: 50) { nodes { name } } } }
             } } }'
           facts=$(gh api graphql -f query="$query" -f owner="${GH_REPO%/*}" -f name="${GH_REPO#*/}" -F pr="$PR")
+          # Pass instead of skipping the job, so that this can be a required check.
+          if [ "$(jq -r .data.repository.pullRequest.state <<< "$facts")" != OPEN ]; then
+            echo "Only open pull requests are checked."
+            exit 0
+          fi
           if jq -e '[.data.repository.pullRequest.labels.nodes[].name] | index("newcomer-exception")' <<< "$facts" > /dev/null; then
             echo "A maintainer allowed this one."
             exit 0
@@ -43,8 +49,10 @@ jobs:
             echo "Not for a starter issue."
             exit 0
           fi
-          merged=$(gh api -X GET search/issues -f q="repo:$GH_REPO is:pr is:merged author:$AUTHOR" --jq .total_count)
-          if [ "$merged" = 0 ]; then
+          # Leave this pull request out, in case it was merged a moment ago.
+          merged=$(gh api -X GET search/issues -f q="repo:$GH_REPO is:pr is:merged author:$AUTHOR" \
+            --jq "any(.items[]; .number != $PR)")
+          if [ "$merged" = false ]; then
             echo "First contribution. Welcome!"
             exit 0
           fi
