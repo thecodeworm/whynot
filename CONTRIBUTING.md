@@ -91,7 +91,8 @@ says so, or labels it a clue.
 
 The last two columns are for people here with Social Winter of Code (SWoC) or
 Elite Coders Winter of Code (ECWoC). Everyone else can ignore them, along with
-the `SWoC27`, `Easy`, `Medium` and `Hard` labels. All issues are open to everyone.
+the `SWoC27`, `Easy`, `Medium` and `Hard` labels. You do not need to be
+in a program to take an issue.
 
 ## Where things are
 
