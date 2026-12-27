@@ -312,6 +312,12 @@ func TestFixIsSafeToPaste(t *testing.T) {
 			f := Factor{Kind: "env", Name: name, Good: good, Bad: ptr("y")}
 			for _, place := range []string{"cron", "ssh", "github", "clean-ci", "systemd", "terminal"} {
 				s := fix(f, place, Context{}, "")
+				if good == nil && strings.HasPrefix(name, "-") {
+					if strings.Contains(s, "env ") {
+						t.Fatalf("%q in %s: %s", name, place, s)
+					}
+					continue
+				}
 				_, line, ok := strings.Cut(s, "run it like this:  ")
 				if !ok || !strings.HasPrefix(line, "env -") {
 					t.Fatalf("%q in %s: %s", name, place, s)

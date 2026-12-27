@@ -236,6 +236,11 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 			// The name can come from someone else, and a shell or crontab could
 			// read it as a command.
 			if f.Good == nil {
+				// Some versions of env read such a name as an option, even quoted,
+				// so there is no line that is safe to paste.
+				if strings.HasPrefix(f.Name, "-") {
+					return "remove the variable " + shellQuote(f.Name) + " where the command starts"
+				}
 				return "run it like this:  env -u " + shellQuote(f.Name) + " your-command"
 			}
 			return "run it like this:  env -- " + shellQuote(f.Name+"="+value) + " your-command" + note
