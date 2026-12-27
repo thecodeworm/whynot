@@ -3,7 +3,7 @@
 This project follows [Semantic Versioning](https://semver.org). Before 1.0,
 a minor version may change how commands behave.
 
-## Unreleased
+## 0.6.0 - 2026-12-27
 
 ### Security
 - `cron`, `ci`, `ssh` and `summary` hide a variable that holds a copy of a secret
