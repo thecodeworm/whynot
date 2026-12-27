@@ -20,6 +20,7 @@ if [ "${1:-}" != test ]; then
   ls dist
   exit
 fi
+run 'go mod download' # first, because the two runs below share one cache and would clash
 linux_tests > .cache/linux.log 2>&1 & linux=$!
 mac=
 if [ "$(uname)" = Darwin ]; then mac_tests > .cache/mac.log 2>&1 & mac=$!; fi
