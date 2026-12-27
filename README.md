@@ -110,6 +110,9 @@ with whatever `$SHELL` is set to. With `cron -c`, give the code as it is in your
 crontab: a `%` cuts it off there, unless you write `\%`. (Not on Alpine, where `%`
 is a normal character.)
 
+**Recipes:** ready-made lines for a crontab, a systemd service, a Git hook,
+Docker and GitLab CI are in [docs/recipes.md](docs/recipes.md).
+
 ## In GitHub Actions
 
 Run a command through whynot:
