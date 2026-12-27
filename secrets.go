@@ -120,7 +120,7 @@ func isMessage(s string, inName bool) bool {
 	// Which errors can be about the name of a program or a variable.
 	named := nothing
 	if inName {
-		named = missingProgram
+		named = noSuchProgram
 	}
 	if n := numbered.FindString(s); n != "" {
 		s, named = s[len(n):], shellSays
@@ -149,10 +149,10 @@ func isMessage(s string, inName bool) bool {
 }
 
 var (
-	aPath          = regexp.MustCompile("^" + somePath + "$")
-	nothing        = regexp.MustCompile(`^$`)
-	missingProgram = regexp.MustCompile(`(?i)^(?:command not found|no such file or directory)$`)
-	shellSays      = regexp.MustCompile(`(?i)^(?:(?:command )?not found|no such file or directory|permission denied|is a directory|` +
+	aPath         = regexp.MustCompile("^" + somePath + "$")
+	nothing       = regexp.MustCompile(`^$`)
+	noSuchProgram = regexp.MustCompile(`(?i)^(?:command not found|no such file or directory)$`)
+	shellSays     = regexp.MustCompile(`(?i)^(?:(?:command )?not found|no such file or directory|permission denied|is a directory|` +
 		`parameter (?:null or )?not set|unbound variable)$`)
 )
 
