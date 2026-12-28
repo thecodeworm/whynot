@@ -160,3 +160,20 @@ func TestChildHelperPreservesArgvEnvAndNoShebang(t *testing.T) {
 		t.Fatalf("expected preserved argv[0] and clean env, got %q", res.Output)
 	}
 }
+
+func TestWindowsSkipsUnsupportedLimitsOnReplay(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows-specific replay behavior")
+	}
+	t.Parallel()
+	ctx := Context{
+		Argv:   []string{"cmd", "/c", "echo", "ok"},
+		Cwd:    t.TempDir(),
+		Env:    map[string]string{"PATH": os.Getenv("PATH")},
+		Limits: Limits{Stack: &Limit{Value: 8192 * 1024}},
+	}
+	res := replay(t.Context(), ctx, 5_000_000_000, nil)
+	if res.Code != 0 || res.Problem != "" {
+		t.Fatalf("expected replay to succeed on Windows when limits are unsupported, got code=%d problem=%q output=%q", res.Code, res.Problem, res.Output)
+	}
+}

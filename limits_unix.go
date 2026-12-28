@@ -15,6 +15,8 @@ import (
 	"syscall"
 )
 
+const supportsResourceLimits = true
+
 func resourceID(kind string) (int, bool) {
 	switch kind {
 	case "stack":

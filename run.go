@@ -446,7 +446,7 @@ func replay(parent context.Context, c Context, timeout time.Duration, input []st
 	}
 	adoptOrphans()
 	var cmd *exec.Cmd
-	if c.Limits.any() {
+	if supportsResourceLimits && c.Limits.any() {
 		cmd, err = startCmdWithLimits(c, build, path, fullPath, env)
 	} else {
 		cmd, err = startCmd(c, build, path)

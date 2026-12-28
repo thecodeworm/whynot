@@ -7,6 +7,8 @@ import (
 	"os"
 )
 
+const supportsResourceLimits = false
+
 func probeResourceLimits() Limits {
 	return Limits{}
 }

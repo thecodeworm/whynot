@@ -5,6 +5,11 @@ a minor version may change how commands behave.
 
 ## Unreleased
 
+### Added
+- `whynot` now records, compares, and tests stack (`-s`), address-space (`-v`),
+  file-size (`-f`), process (`-u`), and core-file (`-c`) resource limits
+  (by @vimalsamdramathanvs).
+
 ### Changed
 - `whynot explain` says which recording is missing or shows the latest pass and
   fail if the commands differ.
