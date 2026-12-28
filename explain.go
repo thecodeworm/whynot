@@ -231,6 +231,38 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 		v := g.NoFile
 		factors = append(factors, Factor{Kind: "nofile", Name: "open-file limit", Good: ptr(limitText(g.NoFile)), Bad: ptr(limitText(b.NoFile)), apply: func(c *Context) { c.NoFile = v }})
 	}
+	for _, spec := range resourceSpecs {
+		gl, bl := spec.get(g.Limits), spec.get(b.Limits)
+		if gl == nil || bl == nil {
+			continue
+		}
+		if !raw {
+			canG, maxStr := canSetResource(spec, gl)
+			canB, _ := canSetResource(spec, bl)
+			most := func() string { return fmt.Sprintf("(this system may set at most %s)", maxStr) }
+			switch {
+			case sameLimit(gl, bl) && !canG:
+				untested = append(untested, fmt.Sprintf("%s: both had %s %s", spec.name, formatLimit(spec, gl), most()))
+			case !sameLimit(gl, bl) && (!canG || !canB):
+				untested = append(untested, fmt.Sprintf("%s: %s vs %s %s", spec.name, formatLimit(spec, gl), formatLimit(spec, bl), most()))
+				if canB {
+					spec.set(&g.Limits, bl.clone())
+				} else {
+					spec.set(&b.Limits, gl.clone())
+				}
+			}
+		}
+		gl, bl = spec.get(g.Limits), spec.get(b.Limits)
+		if !sameLimit(gl, bl) {
+			s := spec
+			v := gl.clone()
+			factors = append(factors, Factor{
+				Kind: s.kind, Name: s.name,
+				Good: ptr(formatLimit(s, gl)), Bad: ptr(formatLimit(s, bl)),
+				apply: func(c *Context) { s.set(&c.Limits, v.clone()) },
+			})
+		}
+	}
 
 	if otherMachine {
 		untested = append(untested, fmt.Sprintf("machine: %s (%s/%s) vs %s (%s/%s)", good.Host, good.OS, good.Arch, bad.Host, bad.OS, bad.Arch))

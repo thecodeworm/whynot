@@ -140,11 +140,17 @@ func (p printer) setup(s Snapshot) {
 	if c.NoFile > 0 {
 		limit = fmt.Sprint(c.NoFile)
 	}
-	for _, r := range [][2]string{
+	rows := [][2]string{
 		{"folder", c.Cwd}, {"machine", s.OS + "/" + s.Arch}, {"user", fmt.Sprintf("uid %d", s.UID)}, {"time zone", c.zone()},
 		{"terminal", ttyText(c.TTY)}, {"umask", fmt.Sprintf("%03o", c.Umask)}, {"open files", limit},
-	} {
-		p.f("%-12s %s\n", r[0], clean(r[1], 400))
+	}
+	for _, spec := range resourceSpecs {
+		if l := spec.get(c.Limits); l != nil {
+			rows = append(rows, [2]string{spec.setupKey, formatLimit(spec, l)})
+		}
+	}
+	for _, r := range rows {
+		p.f("%-14s %s\n", r[0], clean(r[1], 400))
 	}
 	p.f("\n")
 	names := append([]string(nil), s.Redacted...)
@@ -320,6 +326,12 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 		return "umask " + value + "   (before the command)"
 	case "nofile":
 		return "ulimit -n " + value + "   (before the command)"
+	default:
+		if spec, ok := specByKind(f.Kind); ok {
+			if s := ulimitFix(spec, spec.get(fixed.Limits)); s != "" {
+				return s
+			}
+		}
 	case "tty":
 		return "tell the command not to ask, often with --yes, -y or --non-interactive\n       for a simple yes/no question:  yes | your-command"
 	case "command":

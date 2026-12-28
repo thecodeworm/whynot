@@ -276,6 +276,12 @@ func setupDiff(there, here Snapshot, output string) string {
 		}
 		row("open-file limit", limit(g.NoFile), limit(b.NoFile), "")
 	}
+	for _, spec := range resourceSpecs {
+		gl, bl := spec.get(g.Limits), spec.get(b.Limits)
+		if gl != nil && bl != nil && !sameLimit(gl, bl) {
+			row(spec.name, formatLimit(spec, gl), formatLimit(spec, bl), "")
+		}
+	}
 
 	out := rows.String()
 	list := func(title string, l []string) {

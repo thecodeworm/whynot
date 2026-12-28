@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -389,7 +390,7 @@ func (r Result) passed() bool { return r.Code == 0 && !r.TimedOut && r.Problem =
 // replay runs the command in a recreated context, with its output captured.
 // Any input is typed into the terminal, for commands that ask questions.
 func replay(parent context.Context, c Context, timeout time.Duration, input []string) Result {
-	path, _, err := program(c)
+	path, fullPath, err := program(c)
 	if err != nil {
 		return Result{Code: startCode(err), Output: err.Error()}
 	}
@@ -444,7 +445,12 @@ func replay(parent context.Context, c Context, timeout time.Duration, input []st
 		return Result{Code: 1, Problem: err.Error()}
 	}
 	adoptOrphans()
-	cmd, err := startCmd(c, build, path)
+	var cmd *exec.Cmd
+	if c.Limits.any() {
+		cmd, err = startCmdWithLimits(c, build, path, fullPath, env)
+	} else {
+		cmd, err = startCmd(c, build, path)
+	}
 	restore()
 	if slave != nil {
 		slave.Close()
@@ -549,4 +555,122 @@ func limitText(n uint64) string {
 		return "unlimited"
 	}
 	return strconv.FormatUint(n, 10)
+}
+
+type limitExecConfig struct {
+	Path     []byte   `json:"path"`
+	FullPath []byte   `json:"full_path"`
+	Argv     [][]byte `json:"argv"`
+	Shell    []byte   `json:"shell"`
+	Limits   Limits   `json:"limits"`
+}
+
+func init() {
+	if fdStr := os.Getenv("WHYNOT_LIMIT_FD"); fdStr != "" {
+		runLimitHelper(fdStr)
+	}
+}
+
+func startCmdWithLimits(c Context, build func(path string, args []string) *exec.Cmd, path, fullPath string, env []string) (*exec.Cmd, error) {
+	selfExe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	argv := c.argv()
+	rawArgv := make([][]byte, len(argv))
+	for i, a := range argv {
+		rawArgv[i] = []byte(a)
+	}
+	payload, err := json.Marshal(limitExecConfig{
+		Path:     []byte(path),
+		FullPath: []byte(fullPath),
+		Argv:     rawArgv,
+		Shell:    []byte(c.plainScriptShell()),
+		Limits:   c.Limits,
+	})
+	if err != nil {
+		r.Close()
+		w.Close()
+		return nil, err
+	}
+	go func() {
+		_, _ = w.Write(payload)
+		w.Close()
+	}()
+	cmd := build(selfExe, []string{selfExe})
+	cmd.ExtraFiles = []*os.File{r}
+	cmd.Env = append(append([]string(nil), env...), "WHYNOT_LIMIT_FD=3")
+	err = cmd.Start()
+	r.Close()
+	return cmd, err
+}
+
+func runLimitHelper(fdStr string) {
+	fd, err := strconv.Atoi(fdStr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "whynot: invalid limit fd: %v\n", err)
+		os.Exit(1)
+	}
+	f := os.NewFile(uintptr(fd), "limits")
+	data, err := io.ReadAll(f)
+	f.Close()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "whynot: reading limits: %v\n", err)
+		os.Exit(1)
+	}
+	var cfg limitExecConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "whynot: decoding limits: %v\n", err)
+		os.Exit(1)
+	}
+	var cleanEnv []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "WHYNOT_LIMIT_FD=") {
+			cleanEnv = append(cleanEnv, kv)
+		}
+	}
+	for _, spec := range resourceSpecs {
+		l := spec.get(cfg.Limits)
+		if l == nil {
+			continue
+		}
+		var rlim syscall.Rlimit
+		if err := syscall.Getrlimit(spec.resource, &rlim); err != nil {
+			fmt.Fprintf(os.Stderr, "whynot: could not read %s: %v\n", spec.name, err)
+			os.Exit(1)
+		}
+		want := toRlimVal(l)
+		if !isUnlimited(uint64(rlim.Max)) && (isUnlimited(want) || want > uint64(rlim.Max)) {
+			want = uint64(rlim.Max)
+		}
+		setLimit(&rlim.Cur, want)
+		if err := syscall.Setrlimit(spec.resource, &rlim); err != nil {
+			fmt.Fprintf(os.Stderr, "whynot: could not set %s: %v\n", spec.name, err)
+			os.Exit(1)
+		}
+	}
+	argv := make([]string, len(cfg.Argv))
+	for i, a := range cfg.Argv {
+		argv[i] = string(a)
+	}
+	err = syscall.Exec(string(cfg.Path), argv, cleanEnv)
+	if errors.Is(err, syscall.ENOEXEC) {
+		if isBinary(string(cfg.FullPath)) {
+			fmt.Fprintf(os.Stderr, "%s: %v\n", argv[0], errBinary)
+			os.Exit(126)
+		}
+		p := string(cfg.Path)
+		if strings.HasPrefix(p, "-") {
+			p = "./" + p
+		}
+		sh := string(cfg.Shell)
+		args := append([]string{filepath.Base(sh), p}, argv[1:]...)
+		err = syscall.Exec(sh, args, cleanEnv)
+	}
+	fmt.Fprintln(os.Stderr, err)
+	os.Exit(startCode(err))
 }

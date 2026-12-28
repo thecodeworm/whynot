@@ -31,6 +31,7 @@ type Context struct {
 	Env    map[string]string `json:"env"`
 	Umask  int               `json:"umask"`
 	NoFile uint64            `json:"nofile,omitempty"` // 0 means unlimited or unknown
+	Limits Limits            `json:"limits,omitempty"`
 	TTY    [3]bool           `json:"tty"`
 	Zone   string            `json:"zone,omitempty"` // the system time zone, used when TZ is not set
 
@@ -67,6 +68,7 @@ func (c Context) clone() Context {
 	for k, v := range c.Env {
 		n.Env[k] = v
 	}
+	n.Limits = c.Limits.clone()
 	return n
 }
 
@@ -175,6 +177,7 @@ func capture(argv []string, script string) (Snapshot, error) {
 	}
 	env := currentEnv()
 	umask, nofile := probeLimits()
+	limits := probeResourceLimits()
 	host, _ := os.Hostname()
 	groups, _ := os.Getgroups()
 	sort.Ints(groups)
@@ -186,7 +189,7 @@ func capture(argv []string, script string) (Snapshot, error) {
 		ID:      now.Format("20060102-150405-") + hex.EncodeToString(id),
 		Time:    now,
 		Context: Context{
-			Argv: argv, Script: script, Cwd: cwd, Env: env, Umask: umask, NoFile: nofile,
+			Argv: argv, Script: script, Cwd: cwd, Env: env, Umask: umask, NoFile: nofile, Limits: limits,
 			TTY:  [3]bool{term.IsTerminal(0), term.IsTerminal(1), term.IsTerminal(2)},
 			Zone: systemZone(),
 		},
