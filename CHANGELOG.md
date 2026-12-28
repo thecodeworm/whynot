@@ -8,6 +8,8 @@ a minor version may change how commands behave.
 ## 0.7.0 - 2026-12-28
 
 ### Added
+- A screenshot of the GitHub Action report is now in the README
+  (by @Rishi9105).
 - `whynot` now records, compares, and tests stack (`-s`), address-space (`-v`),
   file-size (`-f`), process (`-u`), and core-file (`-c`) resource limits
   (by @vimalsamdramathanvs).
