@@ -5,21 +5,28 @@ a minor version may change how commands behave.
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-28
+
 ### Added
 - `whynot` now records, compares, and tests stack (`-s`), address-space (`-v`),
   file-size (`-f`), process (`-u`), and core-file (`-c`) resource limits
   (by @vimalsamdramathanvs).
+- Recipes for cron, systemd and Git hooks are now in the documentation
+  (by @mayursureshnair).
 
 ### Changed
 - `whynot explain` says which recording is missing or shows the latest pass and
-  fail if the commands differ.
-- Explain that invalid `--timeout` values need a unit, with examples (@sam2900).
+  fail if the commands differ (by @kushagraks-io).
+- Explain that invalid `--timeout` values need a unit, with examples
+  (by @sam2900).
 
 ### Fixed
 - `whynot` names the missing program when `timeout` or `nohup` reports that it
-  could not run the command.
+  could not run the command (by @shumaimai).
 - `whynot` names the missing program when `make` or `xargs` reports that it
-  could not find it.
+  could not find it (by @namanraii).
+- A terminal set to `TERM=dumb` no longer gets color or progress escape codes
+  (by @iblamedev).
 
 ## 0.6.0 - 2026-12-27
 
