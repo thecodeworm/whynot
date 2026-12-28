@@ -12,5 +12,5 @@ jobs:
       - name: Run failing command with whynot
         uses: thecodeworm/whynot@v0
         with:
-          command: "nonexistent-demo-command"
+          run: "nonexistent-demo-command"
           setup: "setup.sh"
