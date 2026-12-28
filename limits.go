@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"runtime"
 	"strconv"
-	"syscall"
 )
 
 // Limit is a recorded resource limit (bytes for size limits, count for processes).
@@ -87,7 +85,6 @@ type resourceSpec struct {
 	setupKey string
 	flag     string
 	isSize   bool
-	resource int
 	get      func(Limits) *Limit
 	set      func(*Limits, *Limit)
 }
@@ -95,33 +92,28 @@ type resourceSpec struct {
 var resourceSpecs = []resourceSpec{
 	{
 		kind: "stack", name: "stack size", setupKey: "stack size", flag: "-s", isSize: true,
-		resource: syscall.RLIMIT_STACK,
-		get:      func(l Limits) *Limit { return l.Stack },
-		set:      func(l *Limits, v *Limit) { l.Stack = v },
+		get: func(l Limits) *Limit { return l.Stack },
+		set: func(l *Limits, v *Limit) { l.Stack = v },
 	},
 	{
 		kind: "as", name: "address-space limit", setupKey: "address space", flag: "-v", isSize: true,
-		resource: syscall.RLIMIT_AS,
-		get:      func(l Limits) *Limit { return l.AS },
-		set:      func(l *Limits, v *Limit) { l.AS = v },
+		get: func(l Limits) *Limit { return l.AS },
+		set: func(l *Limits, v *Limit) { l.AS = v },
 	},
 	{
 		kind: "fsize", name: "file-size limit", setupKey: "file size", flag: "-f", isSize: true,
-		resource: syscall.RLIMIT_FSIZE,
-		get:      func(l Limits) *Limit { return l.FSize },
-		set:      func(l *Limits, v *Limit) { l.FSize = v },
+		get: func(l Limits) *Limit { return l.FSize },
+		set: func(l *Limits, v *Limit) { l.FSize = v },
 	},
 	{
 		kind: "nproc", name: "process limit", setupKey: "processes", flag: "-u", isSize: false,
-		resource: rlimitNProc,
-		get:      func(l Limits) *Limit { return l.NProc },
-		set:      func(l *Limits, v *Limit) { l.NProc = v },
+		get: func(l Limits) *Limit { return l.NProc },
+		set: func(l *Limits, v *Limit) { l.NProc = v },
 	},
 	{
 		kind: "core", name: "core-file limit", setupKey: "core size", flag: "-c", isSize: true,
-		resource: syscall.RLIMIT_CORE,
-		get:      func(l Limits) *Limit { return l.Core },
-		set:      func(l *Limits, v *Limit) { l.Core = v },
+		get: func(l Limits) *Limit { return l.Core },
+		set: func(l *Limits, v *Limit) { l.Core = v },
 	},
 }
 
@@ -132,46 +124,6 @@ func specByKind(kind string) (resourceSpec, bool) {
 		}
 	}
 	return resourceSpec{}, false
-}
-
-func fromRlimit(v uint64) *Limit {
-	if isUnlimited(v) {
-		return &Limit{Unlimited: true}
-	}
-	return &Limit{Value: v}
-}
-
-// probeResourceLimits reads the current process soft limits directly via Getrlimit.
-func probeResourceLimits() Limits {
-	var out Limits
-	for _, spec := range resourceSpecs {
-		var rlim syscall.Rlimit
-		if err := syscall.Getrlimit(spec.resource, &rlim); err == nil {
-			spec.set(&out, fromRlimit(uint64(rlim.Cur)))
-		}
-	}
-	return out
-}
-
-// canSetResource reports whether the current account can recreate l for spec,
-// along with the formatted hard limit on this system.
-func canSetResource(spec resourceSpec, l *Limit) (bool, string) {
-	if l == nil {
-		return true, ""
-	}
-	var cur syscall.Rlimit
-	if err := syscall.Getrlimit(spec.resource, &cur); err != nil {
-		return false, "unknown"
-	}
-	maxStr := formatLimit(spec, fromRlimit(uint64(cur.Max)))
-	// macOS rejects finite RLIMIT_AS values with EINVAL even when Max is unlimited.
-	if runtime.GOOS == "darwin" && spec.resource == syscall.RLIMIT_AS && !l.Unlimited && !sameLimit(l, fromRlimit(uint64(cur.Cur))) {
-		return false, maxStr
-	}
-	if l.Unlimited {
-		return isUnlimited(uint64(cur.Max)), maxStr
-	}
-	return isUnlimited(uint64(cur.Max)) || l.Value <= uint64(cur.Max), maxStr
 }
 
 func formatLimit(spec resourceSpec, l *Limit) string {
