@@ -22,7 +22,7 @@ type printer struct {
 }
 
 func newPrinter(f *os.File) printer {
-	return printer{f, term.IsTerminal(int(f.Fd())) && os.Getenv("NO_COLOR") == ""}
+	return printer{f, term.IsTerminal(int(f.Fd())) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"}
 }
 
 func (p printer) style(code, s string) string {

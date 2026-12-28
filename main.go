@@ -449,7 +449,7 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 		}
 	}()
 	e := &experiment{ctx: ctx, timeout: x.timeout, maxRuns: x.maxRuns, input: x.input}
-	if term.IsTerminal(2) {
+	if term.IsTerminal(2) && os.Getenv("TERM") != "dumb" {
 		e.progress = func(n int) { fmt.Fprintf(os.Stderr, "\rtest run %d...", n) }
 	}
 	rep := explain(e, good, bad, host, now)

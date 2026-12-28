@@ -215,3 +215,24 @@ func TestBashClue(t *testing.T) {
 		}
 	}
 }
+
+func TestDumbTerminalHasNoEscapeCodes(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+
+	out, code := b.whynot(side{tty: true, env: []string{"TERM=dumb"}}, "cron", "--yes", "--", "true")
+	if code != 0 {
+		t.Fatalf("TERM=dumb: exit %d\n%s", code, out)
+	}
+	if strings.Contains(out, "\033") {
+		t.Errorf("TERM=dumb: output contains escape codes:\n%q", out)
+	}
+
+	out, code = b.whynot(side{tty: true, env: []string{"TERM=xterm"}}, "cron", "--yes", "--", "true")
+	if code != 0 {
+		t.Fatalf("TERM=xterm: exit %d\n%s", code, out)
+	}
+	if !strings.Contains(out, "\033[") {
+		t.Errorf("TERM=xterm: expected ANSI escape codes in TTY output:\n%q", out)
+	}
+}
