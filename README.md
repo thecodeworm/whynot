@@ -148,6 +148,8 @@ whynot env -o works.json
     setup: works.json
 ```
 
+![whynot GitHub Action job summary report showing exit code 127 clue and setup file message](Screenshot%202026-12-28%20234223.png)
+
 Read `works.json` before you commit it. Secrets are hidden by pattern, which
 can miss some, and it holds your user name, machine name and folders.
 
