@@ -98,6 +98,16 @@ func TestPlaces(t *testing.T) {
 			side{tty: true},
 			[]string{"ci", "--yes", "--", "./job.sh"}, 1,
 			[]string{"there is no terminal where it fails"}},
+		{"cron: Python ASCII locale error",
+			map[string]string{"job.sh": "#!/bin/sh\necho \"UnicodeEncodeError: 'ascii' codec can't encode character '\\u2713' in position 0: ordinal not in range(128)\" >&2\nexit 1\n"},
+			side{},
+			[]string{"cron", "--yes", "--", "./job.sh"}, 3,
+			[]string{"A clue, not proven:", "LANG=C.UTF-8", "LANG=en_US.UTF-8"}},
+		{"cron: setlocale warning",
+			map[string]string{"job.sh": "#!/bin/sh\necho 'bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)' >&2\nexit 1\n"},
+			side{},
+			[]string{"cron", "--yes", "--", "./job.sh"}, 3,
+			[]string{"A clue, not proven:", "C.UTF-8", "en_US.UTF-8"}},
 		{"nothing wrong", nil, side{}, []string{"ci", "--yes", "--", "true"}, 0, []string{"It works there too"}},
 	}
 	for _, c := range cases {

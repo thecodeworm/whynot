@@ -100,12 +100,21 @@ func TestSummaryClue(t *testing.T) {
 		{127, "<img>nosuchtool: not found", "`nosuchtool`"}, // never more than a plain name
 		{1, "user 42: not found", ""},                       // not a missing program
 		{127, "ls: command not found", ""},                  // it is installed
+		{1, "UnicodeEncodeError: 'ascii' codec can't encode character '\\u2713' in position 0: ordinal not in range(128)", "LANG=C.UTF-8"},
+		{1, "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)", "not installed on this machine"},
+		{1, "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)\nUnicodeEncodeError: 'ascii' codec can't encode character '\\u2713' in position 0: ordinal not in range(128)", "Python"},
 		{1, "something else went wrong", ""},
 	} {
 		got := summaryClue(tc.code, tc.output, c)
 		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) || strings.Contains(got, "<") {
 			t.Errorf("%q: got %q, want %q", tc.output, got, tc.want)
 		}
+	}
+	// A setlocale warning must not hide a missing-program clue.
+	empty := t.TempDir()
+	got := summaryClue(127, "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)\nbash: node: command not found", Context{Env: map[string]string{"PATH": empty}, Cwd: empty})
+	if !strings.Contains(got, "`node` was not found") || strings.Contains(got, "not installed on this machine") {
+		t.Errorf("setlocale warning hid node clue: %q", got)
 	}
 }
 

@@ -357,9 +357,31 @@ func versionedBy(dir string) string {
 	return ""
 }
 
+var (
+	asciiCodec       = regexp.MustCompile(`UnicodeEncodeError: 'ascii' codec\b`)
+	setLocaleWarning = regexp.MustCompile(`warning: setlocale: (?:LC_[A-Z]+|LANG): cannot change locale\b`)
+)
+
+// localeErrorClue explains Python encoding failures under an ASCII locale.
+func localeErrorClue(output string) string {
+	if asciiCodec.MatchString(output) {
+		return "the locale may be ASCII (such as `C` or `POSIX`), so Python cannot write non-ASCII text. Try `LANG=C.UTF-8` on Linux, or `LANG=en_US.UTF-8` on macOS."
+	}
+	return ""
+}
+
+// localeWarningClue explains setlocale warnings. It is checked last so a
+// warning never hides a clue from the real error that follows it.
+func localeWarningClue(output string) string {
+	if setLocaleWarning.MatchString(output) {
+		return "the requested locale is not installed on this machine. Try `LANG=C.UTF-8` (or `LC_ALL=C.UTF-8`) on Linux, `en_US.UTF-8` on macOS, or install that locale."
+	}
+	return ""
+}
+
 // errorClue explains errors that mean the same wherever they happen.
 func errorClue(output string) string {
-	for _, f := range []func(string) string{windowsClue, sshClue, sudoClue} {
+	for _, f := range []func(string) string{windowsClue, sshClue, sudoClue, localeErrorClue} {
 		if s := f(output); s != "" {
 			return s
 		}

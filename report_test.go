@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os/exec"
 	"strings"
 	"testing"
@@ -234,5 +235,108 @@ func TestDumbTerminalHasNoEscapeCodes(t *testing.T) {
 	}
 	if !strings.Contains(out, "\033[") {
 		t.Errorf("TERM=xterm: expected ANSI escape codes in TTY output:\n%q", out)
+	}
+}
+
+func TestLocaleClues(t *testing.T) {
+	for _, tc := range []struct{ output, want string }{
+		{"UnicodeEncodeError: 'ascii' codec can't encode character '\\u2713' in position 0: ordinal not in range(128)", "LANG=C.UTF-8"},
+		{"Traceback (most recent call last):\n  File \"a.py\", line 1\nUnicodeEncodeError: 'ascii' codec can't encode characters in position 0-3", "LANG=en_US.UTF-8"},
+		{"UnicodeEncodeError: 'utf-8' codec can't encode surrogates", ""},
+		{"UnicodeEncodeError: 'latin-1' codec can't encode character", ""},
+		{"something else went wrong", ""},
+	} {
+		got := localeErrorClue(tc.output)
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("localeErrorClue(%q) = %q, want %q", tc.output, got, tc.want)
+		}
+	}
+
+	for _, tc := range []struct{ output, want string }{
+		{"bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)", "C.UTF-8"},
+		{"bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8): No such file or directory", "en_US.UTF-8"},
+		{"-bash: warning: setlocale: LC_ALL: cannot change locale (en_GB.UTF-8)", "not installed on this machine"},
+		{"sh: warning: setlocale: LC_CTYPE: cannot change locale (UTF-8): No such file or directory", "LC_ALL=C.UTF-8"},
+		{"bash: warning: setlocale: LANG: cannot change locale (en_US.UTF-8)", "C.UTF-8"},
+		{"warning: something else", ""},
+		{"setlocale(LC_ALL, \"\")", ""},
+	} {
+		got := localeWarningClue(tc.output)
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("localeWarningClue(%q) = %q, want %q", tc.output, got, tc.want)
+		}
+	}
+
+	empty := t.TempDir()
+	ctx := Context{Cwd: empty, Env: map[string]string{"PATH": empty}}
+	const warning = "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)\n"
+	const asciiErr = "UnicodeEncodeError: 'ascii' codec can't encode character '\\u2713' in position 0: ordinal not in range(128)\n"
+
+	for _, tc := range []struct {
+		name        string
+		report      Report
+		recordedErr string
+		recExit     int
+		want        string
+		notWant     string
+	}{
+		{
+			name:        "bad-passes keeps node clue over setlocale warning",
+			report:      Report{Status: "bad-passes", Failed: ctx},
+			recordedErr: warning + "bash: node: command not found\n",
+			recExit:     127,
+			want:        "A clue, not proven: `node` is not installed there",
+			notWant:     "not installed on this machine",
+		},
+		{
+			name:    "same keeps node clue over setlocale warning",
+			report:  Report{Status: "same", Failed: ctx, Failure: Result{Code: 127, Output: warning + "bash: node: command not found\n"}},
+			recExit: 127,
+			want:    "A clue, not proven: `node` is not installed there",
+			notWant: "not installed on this machine",
+		},
+		{
+			name:    "same keeps UnicodeEncodeError clue over setlocale warning",
+			report:  Report{Status: "same", Failed: ctx, Failure: Result{Code: 1, Output: warning + asciiErr}},
+			recExit: 1,
+			want:    "Python cannot write non-ASCII text",
+			notWant: "not installed on this machine",
+		},
+		{
+			name:        "bad-passes shows setlocale warning when it is the only clue",
+			report:      Report{Status: "bad-passes", Failed: ctx},
+			recordedErr: warning,
+			recExit:     1,
+			want:        "A clue, not proven: the requested locale is not installed on this machine",
+		},
+		{
+			name:    "good-fails shows setlocale warning when it is the only clue",
+			report:  Report{Status: "good-fails", Failed: ctx, Failure: Result{Code: 1, Output: warning}},
+			recExit: 1,
+			want:    "A clue, not proven: the requested locale is not installed on this machine",
+		},
+	} {
+		var buf bytes.Buffer
+		(printer{w: &buf}).report(tc.report, tc.recExit, tc.recordedErr)
+		got := buf.String()
+		if !strings.Contains(got, tc.want) {
+			t.Errorf("%s: missing %q in:\n%s", tc.name, tc.want, got)
+		}
+		if tc.notWant != "" && strings.Contains(got, tc.notWant) {
+			t.Errorf("%s: unexpected %q in:\n%s", tc.name, tc.notWant, got)
+		}
+	}
+}
+
+func TestLocaleWarningDoesNotHideRecordedClue(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write("job", "#!/bin/sh\n[ -f ready ] && exit 0\necho 'bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)' >&2\necho 'bash: faketool: command not found' >&2\nexit 127\n")
+	b.whynot(side{env: []string{"MODE=ci"}}, "record", "--", "./job")
+	b.write("ready", "")
+	b.whynot(side{}, "record", "--", "./job")
+	out, code := b.whynot(side{}, "explain", "--yes")
+	if code != 3 || !strings.Contains(out, "A clue, not proven: `faketool`") {
+		t.Errorf("exit %d\n%s", code, out)
 	}
 }

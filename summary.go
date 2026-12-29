@@ -162,7 +162,7 @@ func summaryClue(code int, output string, c Context) string {
 	}
 	name := missingProgram(output, code, c)
 	if name == "" {
-		return ""
+		return localeWarningClue(output)
 	}
 	s := fmt.Sprintf("`%s` was not found. It may not be installed on this runner, or its folder is not in PATH.", name)
 	if a := setupAction[name]; a != "" {
