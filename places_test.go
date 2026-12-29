@@ -107,7 +107,7 @@ func TestPlaces(t *testing.T) {
 			map[string]string{"job.sh": "#!/bin/sh\necho 'bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)' >&2\nexit 1\n"},
 			side{},
 			[]string{"cron", "--yes", "--", "./job.sh"}, 3,
-			[]string{"A clue, not proven:", "C.UTF-8", "en_US.UTF-8"}},
+			[]string{"A clue, not proven:", "LC_ALL=C.UTF-8", "unset LC_ALL", "LC_ALL=en_US.UTF-8"}},
 		{"nothing wrong", nil, side{}, []string{"ci", "--yes", "--", "true"}, 0, []string{"It works there too"}},
 	}
 	for _, c := range cases {

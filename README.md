@@ -206,7 +206,9 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   of guessing. When the error itself says enough, it adds a clue, labeled as not
   proven: missing folders and broken links, sudo passwords, files that
   belong to someone else, options that differ
-  between Mac and Linux, and hidden characters or Windows line endings in a script.
+  between Mac and Linux, locale errors and warnings (such as Python's ASCII
+  codec error or `setlocale` warnings), and hidden characters or Windows line
+  endings in a script.
 - **Fully compare two machines.** You can copy a recording over from CI
   (`record -o run.json`) and run `whynot explain good.json bad.json`, but
   settings that only make sense on the other machine are listed, not tested.

@@ -5,6 +5,12 @@ a minor version may change how commands behave.
 
 ## Unreleased
 
+### Added
+- Clues for Python `UnicodeEncodeError: 'ascii' codec` errors and shell
+  `setlocale` warnings, leading with `LC_ALL` updates or unsetting `LC_ALL`
+  and keeping warnings from hiding more specific clues such as a missing
+  program. Thanks to Rishi Yadav (@Rishi9105), in #142.
+
 ## 0.7.0 - 2026-12-28
 
 ### Added

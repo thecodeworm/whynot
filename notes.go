@@ -374,7 +374,7 @@ func localeErrorClue(output string) string {
 // warning never hides a clue from the real error that follows it.
 func localeWarningClue(output string) string {
 	if setLocaleWarning.MatchString(output) {
-		return "the requested locale is not installed on this machine. Try `LANG=C.UTF-8` (or `LC_ALL=C.UTF-8`) on Linux, `en_US.UTF-8` on macOS, or install that locale."
+		return "the requested locale is not installed on this machine. Try `LC_ALL=C.UTF-8` or `unset LC_ALL` on Linux, or `LC_ALL=en_US.UTF-8` or `unset LC_ALL` on macOS (changing `LANG` alone leaves an existing `LC_ALL` override in effect), or install that locale."
 	}
 	return ""
 }

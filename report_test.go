@@ -253,11 +253,11 @@ func TestLocaleClues(t *testing.T) {
 	}
 
 	for _, tc := range []struct{ output, want string }{
-		{"bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)", "C.UTF-8"},
-		{"bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8): No such file or directory", "en_US.UTF-8"},
-		{"-bash: warning: setlocale: LC_ALL: cannot change locale (en_GB.UTF-8)", "not installed on this machine"},
-		{"sh: warning: setlocale: LC_CTYPE: cannot change locale (UTF-8): No such file or directory", "LC_ALL=C.UTF-8"},
-		{"bash: warning: setlocale: LANG: cannot change locale (en_US.UTF-8)", "C.UTF-8"},
+		{"bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)", "LC_ALL=C.UTF-8"},
+		{"bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8): No such file or directory", "LC_ALL=en_US.UTF-8"},
+		{"-bash: warning: setlocale: LC_ALL: cannot change locale (en_GB.UTF-8)", "unset LC_ALL"},
+		{"sh: warning: setlocale: LC_CTYPE: cannot change locale (UTF-8): No such file or directory", "changing `LANG` alone"},
+		{"bash: warning: setlocale: LANG: cannot change locale (en_US.UTF-8)", "not installed on this machine"},
 		{"warning: something else", ""},
 		{"setlocale(LC_ALL, \"\")", ""},
 	} {

@@ -101,7 +101,7 @@ func TestSummaryClue(t *testing.T) {
 		{1, "user 42: not found", ""},                       // not a missing program
 		{127, "ls: command not found", ""},                  // it is installed
 		{1, "UnicodeEncodeError: 'ascii' codec can't encode character '\\u2713' in position 0: ordinal not in range(128)", "LANG=C.UTF-8"},
-		{1, "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)", "not installed on this machine"},
+		{1, "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)", "LC_ALL=C.UTF-8"},
 		{1, "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)\nUnicodeEncodeError: 'ascii' codec can't encode character '\\u2713' in position 0: ordinal not in range(128)", "Python"},
 		{1, "something else went wrong", ""},
 	} {
