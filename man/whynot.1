@@ -104,7 +104,15 @@ cannot find a program, the clue names it.
 It also adds clues for Python ASCII locale errors and
 .Ql setlocale
 warnings, without letting a warning hide a more specific clue.
-The GitHub Action uses it.
+For
+.Ql Exec format error
+or
+.Ql bad CPU type in executable ,
+the program may be damaged or built for another processor or operating system.
+Use
+.Ql file ./tool
+to see what the program was built for.
+The GitHub Action uses this report.
 .It Cm list
 Show recordings, newest first.
 .It Cm clean

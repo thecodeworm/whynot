@@ -381,7 +381,7 @@ func localeWarningClue(output string) string {
 
 // errorClue explains errors that mean the same wherever they happen.
 func errorClue(output string) string {
-	for _, f := range []func(string) string{windowsClue, sshClue, sudoClue, localeErrorClue} {
+	for _, f := range []func(string) string{windowsClue, sshClue, sudoClue, localeErrorClue, processorClue} {
 		if s := f(output); s != "" {
 			return s
 		}

@@ -233,7 +233,9 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   belong to someone else, options that differ
   between Mac and Linux, locale errors and warnings (such as Python's ASCII
   codec error or `setlocale` warnings), and hidden characters or Windows line
-  endings in a script.
+  endings in a script. For `Exec format error` or `bad CPU type in executable`,
+  the program may be damaged or built for another processor or operating system.
+  Run `file ./tool` to see what `./tool` was built for.
 - **Fully compare two machines.** You can copy a recording over from CI
   (`record -o run.json`) and run `whynot explain good.json bad.json`, but
   settings that only make sense on the other machine are listed, not tested.

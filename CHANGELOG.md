@@ -6,6 +6,8 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Added
+- A clue when a program may be damaged or built for another processor or
+  operating system (by @SuNeK9).
 - The GitHub Action exposes `exit-code` and `clue` for later steps.
   `whynot summary --clue-file FILE` also saves the clue separately (by @sam2900).
 - Clues for Python `UnicodeEncodeError: 'ascii' codec` errors and shell
