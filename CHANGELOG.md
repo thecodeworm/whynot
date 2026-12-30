@@ -6,6 +6,8 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Fixed
+- `diff` and `--list` now show differences in host name, operating system
+  and processor (#98).
 - `whynot cron --json` includes the warning about `%` in `setup_notes` when
   you pass a command directly. BusyBox cron has no such warning.
   Fixed by Muhammad Usama (@MUHAMMADUSAMA64874) in #100.

@@ -179,18 +179,24 @@ func (p printer) list(heads [2]string, factors []Factor, untested, unchecked []s
 		p.f("No differences found.\n")
 		return
 	}
-	p.f("%s %s %s\n", pad("", 24), p.bold(pad(heads[0], 34)), p.bold(heads[1]))
-	for _, f := range factors {
-		if f.Name == "PATH" && f.Good != nil && f.Bad != nil {
-			g, b := strings.Split(*f.Good, ":"), strings.Split(*f.Bad, ":")
-			p.f("%s %s %s\n", pad("PATH", 24), pad(fmt.Sprintf("%d folders", len(g)), 34), fmt.Sprintf("%d folders", len(b)))
-			p.only(heads[0], g, b)
-			p.only(heads[1], b, g)
-			continue
+	if len(factors) > 0 {
+		p.f("%s %s %s\n", pad("", 24), p.bold(pad(heads[0], 34)), p.bold(heads[1]))
+		for _, f := range factors {
+			if f.Name == "PATH" && f.Good != nil && f.Bad != nil {
+				g, b := strings.Split(*f.Good, ":"), strings.Split(*f.Bad, ":")
+				p.f("%s %s %s\n", pad("PATH", 24), pad(fmt.Sprintf("%d folders", len(g)), 34), fmt.Sprintf("%d folders", len(b)))
+				p.only(heads[0], g, b)
+				p.only(heads[1], b, g)
+				continue
+			}
+			p.f("%s %s %s\n", pad(clean(f.Name, 20), 24), pad(clean(f.show(f.Good), 30), 34), clean(f.show(f.Bad), 30))
 		}
-		p.f("%s %s %s\n", pad(clean(f.Name, 20), 24), pad(clean(f.show(f.Good), 30), 34), clean(f.show(f.Bad), 30))
 	}
-	p.untested(untested)
+	heading := "Differences whynot cannot switch"
+	if len(factors) > 0 {
+		heading = "\n" + heading
+	}
+	p.untested(heading, untested)
 	p.unchecked(unchecked)
 }
 
@@ -208,11 +214,11 @@ func (p printer) unchecked(u []string) {
 	}
 }
 
-func (p printer) untested(u []string) {
+func (p printer) untested(heading string, u []string) {
 	if len(u) == 0 {
 		return
 	}
-	p.f("\nDifferences whynot cannot test here:\n")
+	p.f("%s:\n", heading)
 	for _, s := range u {
 		p.f("  - %s\n", clean(s, 400))
 	}
@@ -610,7 +616,7 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 	if r.Script != "" {
 		p.f("\nTo find common mistakes in the script:  shellcheck %s\n", clean(shellQuote(r.Script), 300))
 	}
-	p.untested(r.Untested)
+	p.untested("\nDifferences whynot cannot test here", r.Untested)
 	p.unchecked(r.Unchecked)
 }
 

@@ -95,8 +95,9 @@ func missingPaths(v string) bool {
 // With raw set, nothing is replaced, for showing differences without running.
 func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (g, b Context, factors []Factor, untested, unchecked []string) {
 	g, b = good.Context.clone(), bad.Context.clone()
-	otherMachine := !raw && (good.Host != bad.Host || good.OS != bad.OS)
-	localIsBad := otherMachine && bad.Host == host
+	differentHost := good.Host != bad.Host || good.OS != bad.OS
+	adjustForHost := !raw && differentHost
+	localIsBad := adjustForHost && bad.Host == host
 
 	// Hidden values are not stored. Use the ones from the current environment.
 	fill := func(name string, c *Context) bool {
@@ -157,7 +158,7 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 		if same(gv, bv) {
 			continue
 		}
-		if otherMachine {
+		if adjustForHost {
 			identity := k == "HOME" || k == "USER" || k == "LOGNAME" || k == "HOSTNAME"
 			if identity || (gv != nil && missingPaths(*gv)) || (bv != nil && missingPaths(*bv)) {
 				keep, set := gv, &b
@@ -264,16 +265,17 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 		}
 	}
 
-	if otherMachine {
+	if differentHost || good.Arch != bad.Arch {
 		untested = append(untested, fmt.Sprintf("machine: %s (%s/%s) vs %s (%s/%s)", good.Host, good.OS, good.Arch, bad.Host, bad.OS, bad.Arch))
-	} else {
+	}
+	if !adjustForHost {
 		if good.UID != bad.UID {
 			untested = append(untested, fmt.Sprintf("user: uid %d vs uid %d", good.UID, bad.UID))
 		} else if fmt.Sprint(good.Groups) != fmt.Sprint(bad.Groups) {
 			untested = append(untested, fmt.Sprintf("groups: %v vs %v", good.Groups, bad.Groups))
 		}
 	}
-	if good.Program != bad.Program && filepath.Base(good.Program) == filepath.Base(bad.Program) && otherMachine {
+	if good.Program != bad.Program && filepath.Base(good.Program) == filepath.Base(bad.Program) && adjustForHost {
 		untested = append(untested, fmt.Sprintf("program: %s vs %s", good.Program, bad.Program))
 	}
 	return

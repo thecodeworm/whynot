@@ -101,6 +101,9 @@ whynot env -o ci.json            # there
 whynot diff ci.json              # here
 ```
 
+Both `diff` and `--list` show a `machine` line when the host name, operating
+system or processor differs.
+
 Or put `whynot env` at the top of a CI job to print its setup, with secrets hidden.
 
 **The command asks a question?** Nobody can answer it in cron or CI, and whynot
