@@ -6,6 +6,9 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Fixed
+- A long error line from your command, such as one that starts with a very long
+  path, is now shortened in the middle, so the reason at its end still shows
+  (#156).
 - `diff` and `explain` show the part of a long value where the two sides
   differ, so two values that differ only near the end no longer look the same
   (#96).

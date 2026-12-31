@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 type shellFuzzProcess struct {
@@ -648,5 +649,19 @@ func TestShortValuesLookAsTheyDo(t *testing.T) {
 	out, code := b.whynot(side{}, "diff", "g.json", "b.json")
 	if code != 0 || !strings.Contains(out, "eu-west-1") || !strings.Contains(out, "us-east-1") {
 		t.Errorf("exit %d, short values must print whole\n%s", code, out)
+	}
+}
+
+func TestLongErrorLineKeepsItsReason(t *testing.T) {
+	long := "/tmp/" + strings.Repeat("é", 200) + "/tool: cannot run this program"
+	got := lastLines(long, 5)
+	if !strings.HasPrefix(got, "  | /tmp/é") || !strings.HasSuffix(got, "/tool: cannot run this program") {
+		t.Errorf("an end of the line was cut off: %q", got)
+	}
+	if n := utf8.RuneCountInString(got); n != len("  | ")+150+len("...") {
+		t.Errorf("%d characters: %q", n, got)
+	}
+	if got := lastLines("tool: a\x1bb", 5); got != "  | tool: a?b" {
+		t.Errorf("a short line changed: %q", got)
 	}
 }

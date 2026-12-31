@@ -304,13 +304,24 @@ func lastLines(s string, n int) string {
 	var out []string
 	for _, l := range strings.Split(strings.ReplaceAll(s, "\r", "\n"), "\n") {
 		if strings.TrimSpace(l) != "" {
-			out = append(out, "  | "+clean(l, 150))
+			out = append(out, "  | "+clipMiddle(l, 150))
 		}
 	}
 	if len(out) > n {
 		out = out[len(out)-n:]
 	}
 	return strings.Join(out, "\n")
+}
+
+// clipMiddle is clean for an error line. A long one often starts with a path and
+// ends with the reason, so it loses its middle and keeps both.
+func clipMiddle(s string, limit int) string {
+	r := []rune(clean(s, len(s)))
+	if len(r) <= limit {
+		return string(r)
+	}
+	head := limit / 3
+	return string(r[:head]) + "..." + string(r[len(r)-(limit-head):])
 }
 
 // folders names parts of PATH. An empty one means the current folder.
