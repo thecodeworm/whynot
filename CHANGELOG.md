@@ -6,9 +6,6 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Fixed
-- `diff` and `explain` show the part of a long value where the two sides
-  differ, so two values that differ only near the end no longer look the same
-  (#96).
 - `diff` and `--list` now show differences in host name, operating system
   and processor (#98).
 - `whynot cron --json` includes the warning about `%` in `setup_notes` when
