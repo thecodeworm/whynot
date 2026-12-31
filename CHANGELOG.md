@@ -24,8 +24,6 @@ a minor version may change how commands behave.
   including the new messages of Docker 29 (by @SamsonEnochRepos).
 - Clues when a program needs a screen, such as a browser or Matplotlib, or
   when `TERM` is not set (by @SamsonEnochRepos).
-- A clue when a script is there, but the program on its `#!` line is not
-  (by @SamsonEnochRepos).
 - The GitHub Action exposes `exit-code` and `clue` for later steps.
   `whynot summary --clue-file FILE` also saves the clue separately (by @sam2900).
 - Clues for Python `UnicodeEncodeError: 'ascii' codec` errors and shell

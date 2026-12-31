@@ -418,9 +418,6 @@ func textClue(output string, f failing) string {
 
 // fileClue looks up the files that an error names.
 func fileClue(output string, f failing) string {
-	if s := shebangClue(output, f.cwd()); s != "" {
-		return s
-	}
 	if s := missingClue(output, f.cwd()); s != "" {
 		return s
 	}

@@ -133,22 +133,20 @@ func runLimitHelper(fdStr string) {
 	for i, a := range cfg.Argv {
 		argv[i] = string(a)
 	}
-	path := string(cfg.Path)
-	err = syscall.Exec(path, argv, cleanEnv)
+	err = syscall.Exec(string(cfg.Path), argv, cleanEnv)
 	if errors.Is(err, syscall.ENOEXEC) {
 		if isBinary(string(cfg.FullPath)) {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", argv[0], errBinary)
 			os.Exit(126)
 		}
-		if strings.HasPrefix(path, "-") {
-			path = "./" + path
+		p := string(cfg.Path)
+		if strings.HasPrefix(p, "-") {
+			p = "./" + p
 		}
-		args := append([]string{filepath.Base(string(cfg.Shell)), path}, argv[1:]...)
-		path = string(cfg.Shell)
-		err = syscall.Exec(path, args, cleanEnv)
+		sh := string(cfg.Shell)
+		args := append([]string{filepath.Base(sh), p}, argv[1:]...)
+		err = syscall.Exec(sh, args, cleanEnv)
 	}
-	// Name the file, as exec.Cmd does. startCode gets the error as it is, because
-	// it would say 126 for an *os.PathError.
-	fmt.Fprintf(os.Stderr, "fork/exec %s: %v\n", path, err)
+	fmt.Fprintln(os.Stderr, err)
 	os.Exit(startCode(err))
 }
