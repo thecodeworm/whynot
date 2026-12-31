@@ -18,8 +18,6 @@ a minor version may change how commands behave.
 ### Added
 - A clue that names the variable when a shell says it is not set, for bash,
   dash, zsh and BusyBox messages (#102).
-- Clues for missing Python and Node packages, including scoped Node packages.
-  Thanks to @tanishkavg08-ui, in #144.
 - A clue when a program may be damaged or built for another processor or
   operating system (by @SuNeK9).
 - Clues when a program cannot start because a shared library is missing, on

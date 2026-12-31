@@ -80,19 +80,3 @@ func TestMakeXargsClue(t *testing.T) {
 		t.Errorf("clue = %q, want no clue", got)
 	}
 }
-
-func TestMissingPackageClue(t *testing.T) {
-	for _, tc := range []struct{ output, want string }{
-		{"Traceback (most recent call last):\nModuleNotFoundError: No module named 'requests'", "the Python package requests is not installed there, or a different Python ran the command."},
-		{"Error: Cannot find module 'express'\nRequire stack:", "the Node package express is not installed there."},
-		{"Error: Cannot find module '@scope/pkg'", "the Node package @scope/pkg is not installed there."},
-		{"Error: Cannot find module './config'", ""},
-		{"Error: Cannot find module '/app/config.js'", ""},
-		{"Error: Cannot find module '../config'", ""},
-		{"Error: connection refused", ""},
-	} {
-		if got := errorClue(tc.output); got != tc.want {
-			t.Errorf("errorClue(%q) = %q, want %q", tc.output, got, tc.want)
-		}
-	}
-}
