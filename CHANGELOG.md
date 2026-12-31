@@ -8,7 +8,7 @@ a minor version may change how commands behave.
 ### Fixed
 - `diff` and `--list` now say when PATH has the same folders in a different
   order, and show the first place they differ. A folder listed a different
-  number of times is also reported (#97).
+  number of times is also reported (by @jay23606, #97).
 - `diff` and `--list` now show differences in host name, operating system
   and processor (#98).
 - `whynot cron --json` includes the warning about `%` in `setup_notes` when
