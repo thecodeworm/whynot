@@ -17,6 +17,9 @@ a minor version may change how commands behave.
   Thanks to @tanishkavg08-ui, in #144.
 - A clue when a program may be damaged or built for another processor or
   operating system (by @SuNeK9).
+- Clues when a program cannot start because a shared library is missing, on
+  Linux and Mac, or because it was built for a newer Linux
+  (by @SamsonEnochRepos).
 - The GitHub Action exposes `exit-code` and `clue` for later steps.
   `whynot summary --clue-file FILE` also saves the clue separately (by @sam2900).
 - Clues for Python `UnicodeEncodeError: 'ascii' codec` errors and shell

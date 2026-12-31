@@ -397,7 +397,7 @@ func packageClue(output string) string {
 
 // errorClue explains errors that mean the same wherever they happen.
 func errorClue(output string) string {
-	for _, f := range []func(string) string{windowsClue, sshClue, sudoClue, packageClue, localeErrorClue, processorClue} {
+	for _, f := range []func(string) string{windowsClue, sshClue, sudoClue, packageClue, localeErrorClue, processorClue, libraryClue} {
 		if s := f(output); s != "" {
 			return s
 		}
