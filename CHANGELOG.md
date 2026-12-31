@@ -6,6 +6,8 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Fixed
+- Detect `sudo` runs separately from `ssh` and emit `sudo`-specific environment
+  fixes (by @s1reyash in #154).
 - Recording and replay agree on exit 126 when a script interpreter path
   runs through a regular file or a symlink loop. A missing interpreter
   still reports 127 (#161).

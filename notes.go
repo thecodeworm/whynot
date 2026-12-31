@@ -318,6 +318,8 @@ func notes(causes []Factor, failure Result, good Context, place string, local bo
 				why := "Only a terminal loads that file."
 				if place == "ssh" {
 					why = "A command over ssh does not get that far."
+				} else if place == "sudo" {
+					why = "sudo removes most environment variables and can reset PATH when sudoers sets secure_path."
 				} else if strings.Contains(at, ".zshenv") {
 					why = "Only zsh loads that file."
 				}

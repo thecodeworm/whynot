@@ -428,6 +428,18 @@ func envFix(f Factor, place, value, lost string, fixed Context) string {
 		return inScript("BusyBox cron, as on Alpine, takes no variables in a crontab")
 	case "ssh":
 		return "add this line near the top of the script, since ssh does not load all of .bashrc or .zshrc:\n       " + export + note
+	case "sudo":
+		if f.Name == "PATH" {
+			what := "the program"
+			if lost != "" {
+				what = "`" + lost + "`"
+			}
+			return "use the full path of " + what + ", because sudo can reset PATH when sudoers sets `secure_path` (`--preserve-env=PATH` does not override it)"
+		}
+		if secret {
+			return "set it inside the script, or pass it with `sudo --preserve-env=" + f.Name + " ...` (requires `SETENV` in sudoers)"
+		}
+		return "set it near the top of the script:\n       " + export + "   (or `sudo --preserve-env=" + f.Name + " ...` if sudoers allows `SETENV`, or `sudo " + f.Name + "=" + quoted + " ...`)" + note
 	case "github", "clean-ci":
 		if f.Name == "SHELL" && fixed.Script != "" {
 			// A step does not look at the SHELL variable.
