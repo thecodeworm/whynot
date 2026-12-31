@@ -201,6 +201,7 @@ func (p printer) list(heads [2]string, factors []Factor, untested, unchecked []s
 				p.f("%s %s %s\n", pad("PATH", 24), pad(fmt.Sprintf("%d folders", len(g)), 34), fmt.Sprintf("%d folders", len(b)))
 				p.only(heads[0], g, b)
 				p.only(heads[1], b, g)
+				p.samePlaces(heads, g, b)
 				continue
 			}
 			p.f("%s %s %s\n", pad(clean(f.Name, 20), 24), pad(clean(f.show(f.Good), 30), 34), clean(f.show(f.Bad), 30))
@@ -220,6 +221,54 @@ func (p printer) only(who string, a, b []string) {
 			p.f("  only in %s: %s\n", who, clean(d, 200))
 		}
 	}
+}
+
+// samePlaces says how two PATHs with the same folders differ: in order, or in
+// how many times a folder is listed. Folders that only one side has are shown
+// by only, so nothing is said here for them.
+func (p printer) samePlaces(heads [2]string, g, b []string) {
+	if slices.Equal(g, b) || !sameFolders(g, b) {
+		return
+	}
+	if slices.Equal(sorted(g), sorted(b)) { // each folder is listed as often on both sides
+		for i := range g {
+			if g[i] != b[i] {
+				p.f("  same folders, in a different order\n")
+				p.f("  folder %d: %s, but %s in %s\n", i+1, clean(g[i], 200), clean(b[i], 200), heads[1])
+				return
+			}
+		}
+	}
+	count := func(l []string, d string) (n int) {
+		for _, x := range l {
+			if x == d {
+				n++
+			}
+		}
+		return n
+	}
+	for _, d := range g {
+		if n, m := count(g, d), count(b, d); n != m {
+			p.f("  same folders, but %s is listed %s in %s and %s in %s\n", clean(d, 200), times(n), heads[0], times(m), heads[1])
+			return
+		}
+	}
+}
+
+func sorted(l []string) []string {
+	s := slices.Clone(l)
+	slices.Sort(s)
+	return s
+}
+
+func times(n int) string {
+	switch n {
+	case 1:
+		return "once"
+	case 2:
+		return "twice"
+	}
+	return fmt.Sprintf("%d times", n)
 }
 
 func (p printer) unchecked(u []string) {

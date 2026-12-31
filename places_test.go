@@ -195,6 +195,30 @@ func TestEnvAndDiff(t *testing.T) {
 	}
 }
 
+func TestDiffPathSameFoldersOrRepeated(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	if _, code := b.whynot(side{env: []string{"PATH=/usr/bin:/bin:/sbin"}}, "env", "-o", b.dir+"/a.json"); code != 0 {
+		t.Fatal(code)
+	}
+	out, _ := b.whynot(side{env: []string{"PATH=/sbin:/bin:/usr/bin"}}, "diff", "a.json")
+	for _, w := range []string{"same folders, in a different order", "folder 1: /sbin, but /usr/bin in a.json"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q\n%s", w, out)
+		}
+	}
+	if _, code := b.whynot(side{env: []string{"PATH=/usr/bin:/bin:/usr/bin"}}, "env", "-o", b.dir+"/twice.json"); code != 0 {
+		t.Fatal(code)
+	}
+	out, _ = b.whynot(side{env: []string{"PATH=/usr/bin:/bin"}}, "diff", "twice.json")
+	if !strings.Contains(out, "same folders, but /usr/bin is listed once in this shell and twice in twice.json") {
+		t.Errorf("missing the repeated-folder message\n%s", out)
+	}
+	if strings.Contains(out, "different order") {
+		t.Errorf("repeated folder reported as a different order\n%s", out)
+	}
+}
+
 func TestQuestions(t *testing.T) {
 	for s, want := range map[string]bool{
 		"Continue? [y/N] ": true, "Password:": true, "hi\r\nProceed (yes/no) ": true, "Overwrite?": true,
