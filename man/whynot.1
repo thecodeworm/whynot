@@ -223,6 +223,13 @@ No clear answer.
 .Pp
 .Cm record
 exits with the command's own code.
+For an executable script whose interpreter cannot be started, recording and
+replay report 127 if the interpreter is missing, or 126 if its path runs
+through a regular file or a symbolic link loop.
+In replay this is the command's
+.Dv exit_code
+in
+.Fl -json .
 .Sh EXAMPLES
 Will this work in cron?
 .Pp

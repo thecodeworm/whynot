@@ -129,8 +129,10 @@ func program(c Context) (typed, full string, err error) {
 
 func startCode(err error) int {
 	// Shells say 127 when nothing is there, and 126 when it is but cannot run.
+	// The replay limit helper returns raw syscall errors, not os.PathError.
 	var start *os.PathError
-	if errors.Is(err, errBinary) || strings.Contains(err.Error(), "ermission denied") ||
+	if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) ||
+		errors.Is(err, errBinary) || strings.Contains(err.Error(), "ermission denied") ||
 		(errors.As(err, &start) && !errors.Is(err, os.ErrNotExist)) {
 		return 126
 	}

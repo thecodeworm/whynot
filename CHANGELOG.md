@@ -6,6 +6,9 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Fixed
+- Recording and replay agree on exit 126 when a script interpreter path
+  runs through a regular file or a symlink loop. A missing interpreter
+  still reports 127 (#161).
 - `diff` and `--list` now show differences in host name, operating system
   and processor (#98).
 - `whynot cron --json` includes the warning about `%` in `setup_notes` when

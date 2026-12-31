@@ -277,7 +277,10 @@ For `whynot cron --yes --json -- date +%F`, it also warns that cron treats
 | 2 | wrong usage, or you said no | same |
 | 3 | no clear answer | same |
 
-`record` always exits with your command's own code.
+`record` always exits with your command's own code. For an executable script
+whose interpreter cannot be started, `record` and replay report 127 if the
+interpreter is missing, or 126 if its path runs through a regular file or a
+symlink loop. In replay, this is the command's `exit_code` in `--json`.
 
 ## Secrets
 
