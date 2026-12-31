@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # ready_for_review runs the Mac jobs once a draft is ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: "17 6 * * 1" # weekly, to catch newly reported vulnerabilities
 permissions:
@@ -40,7 +42,9 @@ jobs:
       matrix:
         # GitHub is often short on Apple Silicon Macs, and a job that never gets
         # one fails. So they run weekly and before a release, not on every change.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm","macos-15-intel"]'
+        # Drafts skip the Mac too, until they are ready for review.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !github.event.pull_request.draft && '["ubuntu-latest","ubuntu-24.04-arm","macos-15-intel"]'
+          || github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm"]'
           || github.event_name == 'push' && '["ubuntu-latest"]'
           || '["ubuntu-latest","ubuntu-24.04-arm","macos-15-intel","macos-26"]') }}
     runs-on: ${{ matrix.os }}
