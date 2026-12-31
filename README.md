@@ -241,7 +241,8 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   endings in a script. For `Exec format error` or `bad CPU type in executable`,
   the program may be damaged or built for another processor or operating system.
   Run `file ./tool` to see what `./tool` was built for. It also says when a
-  shared library is missing, or the program was built for a newer Linux.
+  shared library is missing, or the program was built for a newer Linux, and
+  when Docker cannot be reached or this account may not use it.
 - **Fully compare two machines.** You can copy a recording over from CI
   (`record -o run.json`) and run `whynot explain good.json bad.json`, but
   settings that only make sense on the other machine are listed, not tested.

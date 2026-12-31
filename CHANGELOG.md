@@ -20,6 +20,8 @@ a minor version may change how commands behave.
 - Clues when a program cannot start because a shared library is missing, on
   Linux and Mac, or because it was built for a newer Linux
   (by @SamsonEnochRepos).
+- Clues when Docker cannot be reached, or this account may not use it,
+  including the new messages of Docker 29 (by @SamsonEnochRepos).
 - The GitHub Action exposes `exit-code` and `clue` for later steps.
   `whynot summary --clue-file FILE` also saves the clue separately (by @sam2900).
 - Clues for Python `UnicodeEncodeError: 'ascii' codec` errors and shell
