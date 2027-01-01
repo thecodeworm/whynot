@@ -386,3 +386,50 @@ func TestQuestionShowsWhatElseRuns(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+// A disk mounted with noexec lets no program start, whatever the permissions
+// are. Mounting one needs root, so the tests pass the answer in.
+func TestNoexecDisk(t *testing.T) {
+	b := newBox(t)
+	const clue = "is mounted with `noexec`, so no program on it can start."
+	yes, no := func(string) bool { return true }, func(string) bool { return false }
+	for _, c := range []struct {
+		name   string
+		mode   os.FileMode
+		need   int
+		noexec func(string) bool
+		want   string
+	}{
+		{"job.sh", 0o755, canRun, yes, clue},
+		{"job.sh", 0o755, 0, yes, clue}, // it may read and write it, so it tried to run it
+		{"job.sh", 0o755, canRun, no, ""},
+		{"job.sh", 0o755, canWrite, yes, ""},
+		{"job.sh", 0o644, canRun, yes, "`job.sh` may not be run as a program. If it should be, use `chmod +x`."},
+		{"job.sh", 0o644, canRun, no, "`job.sh` may not be run as a program. If it should be, use `chmod +x`."},
+		{"folder", 0o755, canRun, yes, ""}, // noexec is about files
+		{"my job.sh", 0o755, canRun, yes, "`sh 'my job.sh'` also works."},
+	} {
+		p := filepath.Join(b.dir, c.name)
+		if c.name == "folder" {
+			_ = os.Mkdir(p, 0o755)
+		} else {
+			b.write(c.name, "#!/bin/sh\necho hi\n")
+		}
+		if err := os.Chmod(p, c.mode); err != nil {
+			t.Fatal(err)
+		}
+		got := whyDenied(c.name, b.dir, c.need, c.noexec)
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s %o, need %d: got %q", c.name, c.mode, c.need, got)
+		}
+	}
+	if os.Geteuid() != 0 { // root may run it if anyone may
+		b.write("job.sh", "")
+		if err := os.Chmod(filepath.Join(b.dir, "job.sh"), 0o611); err != nil {
+			t.Fatal(err)
+		}
+		if got := whyDenied("job.sh", b.dir, canRun, yes); !strings.Contains(got, "its permissions (611)") {
+			t.Errorf("without x for its owner: got %q", got)
+		}
+	}
+}

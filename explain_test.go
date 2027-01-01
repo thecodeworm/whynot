@@ -100,6 +100,9 @@ func TestLostProgram(t *testing.T) {
 		"FileNotFoundError: [Errno 2] No such file or directory: 'fake_dump'",
 		`exec: "fake_dump": executable file not found in $PATH`,
 		"fish: Unknown command: fake_dump",
+		"'fake_dump' is not recognized as an internal or external command,\noperable program or batch file.",
+		"fake_dump : The term 'fake_dump' is not recognized as the name of a cmdlet, function, script file, or operable program.",
+		"fake_dump: The term 'fake_dump' is not recognized as a name of a cmdlet, function, script file, or executable program.",
 	} {
 		if got := lostProgram(output, fixed); got != "fake_dump" {
 			t.Errorf("%q: got %q, want fake_dump", output, got)
@@ -111,6 +114,18 @@ func TestLostProgram(t *testing.T) {
 	b.write("faketool", "#!/bin/sh\nexit 0\n")
 	if got := lostProgram("Error: spawn faketool ENOENT", fixed); got != "faketool" {
 		t.Errorf("Node spawn error: got %q, want faketool", got)
+	}
+}
+
+func TestWindowsNotFoundClue(t *testing.T) {
+	for _, output := range []string{
+		"'nodex' is not recognized as an internal or external command,\noperable program or batch file.",
+		"nodex : The term 'nodex' is not recognized as the name of a cmdlet, function, script file, or operable program.",
+		"nodex: The term 'nodex' is not recognized as a name of a cmdlet, function, script file, or executable program.",
+	} {
+		if got := clue(output, failing{code: 1}); !strings.Contains(got, "`nodex`") {
+			t.Errorf("clue(%q) = %q, want it to contain `nodex`", output, got)
+		}
 	}
 }
 

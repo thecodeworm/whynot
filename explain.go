@@ -578,6 +578,8 @@ var nodeSpawn = regexp.MustCompile(`Error: spawn ([\w.+-]+) ENOENT(?:\s|$)`)
 
 var notFound = []*regexp.Regexp{
 	nodeSpawn,
+	regexp.MustCompile(`['"‘]([\w.+-]+)['"’] is not recognized as an internal or external command`),
+	regexp.MustCompile(`The term ['"‘]([\w.+-]+)['"’] is not recognized as (?:the|a) name of a cmdlet`),
 	regexp.MustCompile(`fish: Unknown command: ([\w.+-]+)`),
 	regexp.MustCompile(`command not found: ([\w.+-]+)`),
 	regexp.MustCompile(`([\w.+-]+): (?:command )?not found`),

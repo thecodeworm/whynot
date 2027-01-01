@@ -174,7 +174,7 @@ func TestEnvAndDiff(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.write("sub/x", "")
-	ci := side{env: []string{"CI=true", "API_TOKEN=synthetic-unit-test-fixture-not-a-real-secret", "PATH=/usr/bin:/bin:/ci/only"}, cwd: "sub"}
+	ci := side{env: []string{"CI=true", "API_TOKEN=hunter2hunter2", "PATH=/usr/bin:/bin:/ci/only"}, cwd: "sub"}
 	out, code := b.whynot(ci, "env")
 	if code != 0 || !strings.Contains(out, "CI=true") || !strings.Contains(out, "API_TOKEN=(hidden)") || !strings.Contains(out, b.dir+"/sub") {
 		t.Errorf("exit %d\n%s", code, out)
@@ -183,7 +183,7 @@ func TestEnvAndDiff(t *testing.T) {
 		t.Fatal(code)
 	}
 	saved, _ := os.ReadFile(b.dir + "/ci.json")
-	if strings.Contains(string(saved)+out, "synthetic-unit-test-fixture-not-a-real-secret") {
+	if strings.Contains(string(saved)+out, "hunter2") {
 		t.Error("secret leaked")
 	}
 	out, code = b.whynot(side{env: []string{"PATH=/usr/bin:/bin:/here/only"}}, "diff", "ci.json")
@@ -199,7 +199,7 @@ func TestEnvAndDiff(t *testing.T) {
 	readDiff := func(s side, args ...string) map[string]json.RawMessage {
 		t.Helper()
 		out, code := b.whynot(s, append([]string{"diff", "--json"}, args...)...)
-		if strings.Contains(out, "synthetic-unit-test-fixture-not-a-real-secret") {
+		if strings.Contains(out, "hunter2") {
 			t.Fatal("secret leaked in JSON")
 		}
 		var d map[string]json.RawMessage

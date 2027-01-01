@@ -6,6 +6,10 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Added
+- A clue when a server cannot be reached: a name that could not be looked up, or a
+  port where nothing listens (by @cxi09l, #103).
+- A clue when a script is there, but the program on its `#!` line is not
+  (by @SamsonEnochRepos).
 - `whynot sudo` checks how a command copes with the variables that sudo changes, without
   calling sudo or changing accounts (by @priyanshusharan-cmd).
 - `whynot diff --json` prints setup differences with `first` and `second` values,
@@ -38,12 +42,21 @@ a minor version may change how commands behave.
   `setlocale` warnings, leading with `LC_ALL` updates or unsetting `LC_ALL`
   and keeping warnings from hiding more specific clues such as a missing
   program. Thanks to Rishi Yadav (@Rishi9105), in #142.
+- Clues when cmd or PowerShell cannot find a program, naming the missing program
+  in `summary` and `explain` (by @salamrocky123, #170).
 
 ### Changed
 - whynot runs your command fewer times when two or more differences cause a failure
   together. It no longer tests the same mix of differences twice (by @Kukzze).
 
 ### Fixed
+- `diff` and `explain` show the part of a long value where the two sides differ, so
+  two values that differ only near the end no longer look the same (by @cxi09l, #96).
+- A long error line from your command, such as one that starts with a very long path,
+  is now shortened in the middle, so the reason at its end still shows
+  (by @anubrat1606, #156).
+- A program on a disk mounted with `noexec` no longer gets the advice to use
+  `chmod`. The clue names the disk instead (by @SamsonEnochRepos).
 - `diff` and `--list` now say when PATH has the same folders in a different order, or
   lists one a different number of times (by @jay23606, #97).
 - A command that sudo runs is no longer treated as one over ssh, and gets fixes that

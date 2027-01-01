@@ -68,7 +68,7 @@ func TestJSON(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.write("job.sh", "#!/bin/sh\n[ -n \"$API_TOKEN\" ] || { echo 'no token' >&2; exit 4; }\n")
-	out, code := b.whynot(side{env: []string{"API_TOKEN=synthetic-unit-test-fixture-not-a-real-secret"}}, "cron", "--yes", "--json", "--", "./job.sh")
+	out, code := b.whynot(side{env: []string{"API_TOKEN=hunter2hunter2"}}, "cron", "--yes", "--json", "--", "./job.sh")
 	var a jsonAnswer
 	if err := json.Unmarshal([]byte(out), &a); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -76,7 +76,7 @@ func TestJSON(t *testing.T) {
 	if code != 1 || a.Status != "found" || a.ExitCode != 4 || len(a.Causes) != 1 || a.Causes[0].Name != "API_TOKEN" || a.Causes[0].Fails != nil {
 		t.Errorf("exit %d\n%s", code, out)
 	}
-	if strings.Contains(out, "synthetic-unit-test-fixture-not-a-real-secret") {
+	if strings.Contains(out, "hunter2") {
 		t.Error("secret printed")
 	}
 	if a.Clue != "" || a.OddCharacters == nil || len(a.OddCharacters) != 0 {
@@ -110,7 +110,7 @@ func TestCronListJSON(t *testing.T) {
 	b.write("job.sh", "#!/bin/sh\ntouch ran\n")
 
 	out, code := b.whynot(
-		side{env: []string{"API_TOKEN=synthetic-unit-test-fixture-not-a-real-secret", "REGION=eu"}},
+		side{env: []string{"API_TOKEN=hunter2hunter2", "REGION=eu"}},
 		"cron", "--list", "--json", "--", "./job.sh",
 	)
 	if code != 0 {
@@ -138,7 +138,7 @@ func TestCronListJSON(t *testing.T) {
 	if token == nil || token.Works == nil || *token.Works != "(hidden)" {
 		t.Errorf("API_TOKEN was not hidden\n%s", out)
 	}
-	if strings.Contains(out, "synthetic-unit-test-fixture-not-a-real-secret") {
+	if strings.Contains(out, "hunter2") {
 		t.Error("secret printed")
 	}
 	if got.Untested == nil || len(got.Untested) != 0 {
