@@ -7,13 +7,17 @@ a minor version may change how commands behave.
 
 ### Added
 - When the log offers no clue, `whynot summary` explains exit 137 (SIGKILL)
-  and exit 143 (SIGTERM).
+  and exit 143 (SIGTERM) (by @NabilcodHu7360, #63).
+  - Unknown commands now suggest a close command name without running it
+  (by @abarnaanbazhagan2727, #68).
 - A clue when a server cannot be reached: a name that could not be looked up, or a
   port where nothing listens (by @cxi09l, #103).
 - A clue when a script is there, but the program on its `#!` line is not
   (by @SamsonEnochRepos).
 - `whynot sudo` checks how a command copes with the variables that sudo changes, without
   calling sudo or changing accounts (by @priyanshusharan-cmd).
+- `whynot diff --json` prints setup differences with `first` and `second` values,
+  keeping secrets hidden (by @jasonjose007).
 - A clue for certificate errors from curl, Go and Python, with a separate one for an
   expired certificate. It never suggests switching the check off (by @riju-talk).
 - JSON reports include an unproven `clue` and a list of `odd_characters` in the script

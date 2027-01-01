@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -192,6 +193,59 @@ func TestEnvAndDiff(t *testing.T) {
 		}
 	}
 	t.Logf("exit %d\n%s", code, out)
+
+	// Diff does not know which setup works. Its JSON keeps the text output's
+	// first/second order and never exposes the secret in the saved setup.
+	readDiff := func(s side, args ...string) map[string]json.RawMessage {
+		t.Helper()
+		out, code := b.whynot(s, append([]string{"diff", "--json"}, args...)...)
+		if strings.Contains(out, "hunter2") {
+			t.Fatal("secret leaked in JSON")
+		}
+		var d map[string]json.RawMessage
+		if code != 0 || json.Unmarshal([]byte(out), &d) != nil {
+			t.Fatalf("diff --json: exit %d\n%s", code, out)
+		}
+		return d
+	}
+	checkValues := func(d map[string]json.RawMessage, name, first, second string) {
+		t.Helper()
+		var rows []map[string]json.RawMessage
+		if err := json.Unmarshal(d["differences"], &rows); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if string(row["name"]) != `"`+name+`"` {
+				continue
+			}
+			if string(row["kind"]) != `"env"` || string(row["first"]) != first || string(row["second"]) != second || row["works"] != nil || row["fails"] != nil {
+				t.Errorf("unexpected JSON difference: %v", row)
+			}
+			return
+		}
+		t.Errorf("missing difference %s", name)
+	}
+	here := side{env: []string{"PATH=/usr/bin:/bin:/here/only"}}
+	d := readDiff(here, "ci.json")
+	checkValues(d, "PATH", `"/usr/bin:/bin:/here/only"`, `"/usr/bin:/bin:/ci/only"`)
+	checkValues(d, "API_TOKEN", `null`, `"(hidden)"`)
+	if _, code := b.whynot(here, "env", "-o", "here.json"); code != 0 {
+		t.Fatal(code)
+	}
+	d = readDiff(side{}, "ci.json", "here.json")
+	checkValues(d, "PATH", `"/usr/bin:/bin:/ci/only"`, `"/usr/bin:/bin:/here/only"`)
+	checkValues(d, "API_TOKEN", `"(hidden)"`, `null`)
+	d = readDiff(side{}, "ci.json", "ci.json")
+	var hidden []string
+	if err := json.Unmarshal(d["hidden"], &hidden); err != nil || string(d["differences"]) != "[]" || len(hidden) != 1 || hidden[0] != "API_TOKEN" {
+		t.Errorf("same hidden setup: differences=%s, hidden=%s", d["differences"], d["hidden"])
+	}
+	d = readDiff(side{}, "here.json", "here.json")
+	for _, name := range []string{"differences", "untested", "hidden", "setup_notes"} {
+		if string(d[name]) != "[]" {
+			t.Errorf("identical setups: %s = %s, want []", name, d[name])
+		}
+	}
 	if _, code := b.whynot(side{}, "explain", b.dir+"/ci.json", b.dir+"/ci.json"); code != 2 {
 		t.Errorf("explain on a setup with no command: exit %d, want 2", code)
 	}

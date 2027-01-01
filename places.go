@@ -273,6 +273,7 @@ func cmdEnv(args []string) int {
 
 func cmdDiff(args []string) int {
 	fs := newFlags("diff")
+	asJSON := fs.Bool("json", false, "")
 	if err := fs.Parse(args); err != nil {
 		return flagFail(fs, err)
 	}
@@ -297,6 +298,9 @@ func cmdDiff(args []string) int {
 	}
 	host, _ := os.Hostname()
 	_, _, factors, untested, unchecked := compare(first, second, host, nil, true)
+	if *asJSON {
+		return printJSON(setupDifferences(factors, untested, unchecked))
+	}
 	newPrinter(os.Stdout).list(names, factors, untested, unchecked)
 	return 0
 }

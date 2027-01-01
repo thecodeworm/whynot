@@ -31,6 +31,53 @@ func TestHelpAndTyposNeverDelete(t *testing.T) {
 		t.Errorf("clean: exit %d, %d recordings left", code, count())
 	}
 }
+func TestUnknownCommandSuggestions(t *testing.T) {
+	b := newBox(t)
+
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"recrod", "record"},
+		{"crn", "cron"},
+		{"explian", "explain"},
+	}
+
+	for _, tt := range tests {
+		out, code := b.whynot(side{}, tt.input)
+
+		if code != 2 {
+			t.Errorf("%s: expected exit code 2, got %d", tt.input, code)
+		}
+
+		if !strings.Contains(out, "Did you mean '"+tt.want+"'?") {
+			t.Errorf("%s: expected suggestion %q\n%s", tt.input, tt.want, out)
+		}
+	}
+}
+
+func TestUnknownCommandWithoutSuggestion(t *testing.T) {
+	b := newBox(t)
+
+	for _, input := range []string{
+		"./backup.sh",
+		"ls",
+		"git",
+		"test",
+		"bash",
+		"",
+	} {
+		out, code := b.whynot(side{}, input)
+
+		if code != 2 {
+			t.Errorf("%q: expected exit code 2, got %d", input, code)
+		}
+
+		if strings.Contains(out, "Did you mean") {
+			t.Errorf("%q: unexpected suggestion:\n%s", input, out)
+		}
+	}
+}
 
 func TestHelpForEveryCommand(t *testing.T) {
 	for _, name := range strings.Fields(commandWords) {
@@ -201,7 +248,7 @@ func TestCompletionsParse(t *testing.T) {
 func TestFishOffersEveryOption(t *testing.T) {
 	for _, w := range []string{
 		`from cron ci ssh sudo record" -s c -x -d "`, `from record env" -s o -r -d "`, `from summary" -l setup -r -d "`,
-		`from summary" -l exit -x -d "`, `from help" -f -a "` + commandWords + `"`,
+		`from summary" -l exit -x -d "`, `from cron ci ssh sudo explain diff list" -l json -d "`, `from help" -f -a "` + commandWords + `"`,
 	} {
 		if !strings.Contains(completions["fish"], w) {
 			t.Errorf("missing %s", w)
@@ -211,7 +258,7 @@ func TestFishOffersEveryOption(t *testing.T) {
 	if err != nil {
 		t.Skip("fish is not installed")
 	}
-	for line, want := range map[string]string{"whynot record -": "-c", "whynot env -": "-o", "whynot summary --": "--setup", "whynot help ": "explain"} {
+	for line, want := range map[string]string{"whynot record -": "-c", "whynot env -": "-o", "whynot summary --": "--setup", "whynot help ": "explain", "whynot diff --": "--json"} {
 		cmd := exec.Command(fish, "--no-config", "-c", completions["fish"]+"\ncomplete -C '"+line+"'")
 		cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains("\n"+string(out), "\n"+want) {
@@ -228,7 +275,7 @@ func TestBashCompletionStopsAtTheCommand(t *testing.T) {
 		t.Skip("bash is not installed")
 	}
 	for words, want := range map[string]string{
-		"whynot cron --": "--yes", "whynot cron --yes --l": "--list", "whynot cron -- ./job.sh --": "", "whynot record -- -": "",
+		"whynot cron --": "--yes", "whynot cron --yes --l": "--list", "whynot diff --j": "--json", "whynot cron -- ./job.sh --": "", "whynot record -- -": "",
 	} {
 		code := completions["bash"] + "\nCOMP_WORDS=(" + words + "); COMP_CWORD=$((${#COMP_WORDS[@]} - 1)); _whynot; echo \"${COMPREPLY[*]}\""
 		out, err := exec.Command(bash, "--norc", "-c", code).CombinedOutput()
@@ -246,6 +293,7 @@ func TestZshCompletionStopsAtTheCommand(t *testing.T) {
 	for words, want := range map[string]string{
 		"whynot cron --":              "--yes",
 		"whynot explain --":           "--yes",
+		"whynot diff --":              "--json",
 		"whynot cron -- ./job --":     "files\n",
 		"whynot record -- git add --": "files\n",
 	} {

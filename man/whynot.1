@@ -26,6 +26,7 @@
 .Op Fl o Ar file
 .Nm
 .Cm diff
+.Op Fl -json
 .Ar saved
 .Op Ar saved
 .Nm
@@ -113,6 +114,13 @@ and
 .Fl -list
 show when the host name, operating system or processor differs.
 Runs nothing.
+.Fl -json
+prints differences as JSON, with
+.Dv first
+and
+.Dv second
+in the same order as the text report. A value that is not set is null.
+Secrets are hidden.
 .It Cm summary
 Write a Markdown report about a command that just failed here, from a file with
 its output.
