@@ -135,7 +135,7 @@ func plainName(k string) bool {
 
 func currentEnv() map[string]string {
 	env := map[string]string{}
-	for _, kv := range os.Environ() {
+	for _, kv := range environ() {
 		k, v, ok := strings.Cut(kv, "=")
 		if !ok || !plainName(k) || noisyVars[k] || strings.HasPrefix(k, "WHYNOT_") {
 			continue
@@ -149,6 +149,9 @@ func currentEnv() map[string]string {
 // open-file limit at startup and only children see the original.
 func probeLimits() (umask int, nofile uint64) {
 	umask = 0o022
+	if runtime.GOOS == "windows" { // which has neither
+		return
+	}
 	cmd := exec.Command("/bin/sh", "-c", "umask; ulimit -Sn")
 	cmd.Dir = "/"
 	out, err := cmd.Output()
@@ -190,7 +193,7 @@ func capture(argv []string, script string) (Snapshot, error) {
 		Time:    now,
 		Context: Context{
 			Argv: argv, Script: script, Cwd: cwd, Env: env, Umask: umask, NoFile: nofile, Limits: limits,
-			TTY:  [3]bool{term.IsTerminal(0), term.IsTerminal(1), term.IsTerminal(2)},
+			TTY:  [3]bool{isTerminal(os.Stdin), isTerminal(os.Stdout), isTerminal(os.Stderr)},
 			Zone: systemZone(),
 		},
 		Place: detectPlace(env), Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
@@ -202,6 +205,9 @@ func capture(argv []string, script string) (Snapshot, error) {
 	return s, nil
 }
 
+// isTerminal asks by handle, because only Unix numbers these files 0, 1 and 2.
+func isTerminal(f *os.File) bool { return term.IsTerminal(int(f.Fd())) }
+
 func detectPlace(env map[string]string) string {
 	switch {
 	case env["GITHUB_ACTIONS"] == "true":
@@ -210,11 +216,13 @@ func detectPlace(env map[string]string) string {
 		return "ci"
 	case hasParent("cron", "crond"):
 		return "cron"
-	case !term.IsTerminal(0) && (env["SSH_CONNECTION"] != "" || hasParent("su", "sudo", "runuser")):
+	case !isTerminal(os.Stdin) && (env["SUDO_COMMAND"] != "" || hasParent("sudo")):
+		return "sudo"
+	case !isTerminal(os.Stdin) && (env["SSH_CONNECTION"] != "" || hasParent("su", "runuser")):
 		return "ssh"
-	case env["INVOCATION_ID"] != "" && !term.IsTerminal(0):
+	case env["INVOCATION_ID"] != "" && !isTerminal(os.Stdin):
 		return "systemd"
-	case term.IsTerminal(0):
+	case isTerminal(os.Stdin):
 		return "terminal"
 	}
 	return "other"
@@ -237,6 +245,9 @@ func hasParent(names ...string) bool {
 }
 
 func process(pid int) (parent int, name string, ok bool) {
+	if runtime.GOOS == "windows" { // neither cron nor su can have started this
+		return 0, "", false
+	}
 	// Small Linux systems have no ps, or one without -p, so read /proc there.
 	if b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); err == nil {
 		s := string(b)
@@ -265,6 +276,9 @@ func process(pid int) (parent int, name string, ok bool) {
 // systemZone reads the machine's time zone. Most people never set TZ, so
 // comparing that variable alone would miss a laptop vs. a UTC server.
 func systemZone() string {
+	if runtime.GOOS == "windows" { // it has names of its own, which nothing takes as TZ
+		return ""
+	}
 	if p, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
 		if _, z, ok := strings.Cut(p, "zoneinfo/"); ok {
 			return plainZone(z)
@@ -345,10 +359,10 @@ func writePrivate(path string, b []byte) error {
 	// Open a link by its own name, never by where it leads: the system refuses
 	// to follow one that someone planted in a shared folder such as /tmp.
 	if !st.Mode().IsRegular() || strings.HasPrefix(path, "/dev/") || strings.HasPrefix(path, "/proc/") {
-		return writeInto(path, b, 0)
+		return writeInto(path, b, true)
 	}
 	// Replacing needs only the folder's permission. Ask for the file's too.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	f, err := openToWrite(path, false)
 	if err != nil {
 		return err
 	}
@@ -358,9 +372,9 @@ func writePrivate(path string, b []byte) error {
 		return err
 	}
 	err = replaceFile(path, b, st)
-	for _, e := range []error{syscall.EACCES, syscall.EPERM, syscall.EROFS, syscall.EBUSY, syscall.EXDEV} {
+	for _, e := range []error{os.ErrPermission, syscall.EROFS, syscall.EBUSY, syscall.EXDEV} {
 		if errors.Is(err, e) { // the folder does not allow it, or the file is mounted by itself
-			return writeInto(path, b, syscall.O_NOFOLLOW)
+			return writeInto(path, b, false)
 		}
 	}
 	return err
@@ -378,10 +392,7 @@ func replaceFile(path string, b []byte, old os.FileInfo) error {
 	}
 	err = f.Chmod(0o600)
 	if old != nil && err == nil {
-		sys := old.Sys().(*syscall.Stat_t)
-		if e := f.Chown(int(sys.Uid), int(sys.Gid)); os.Geteuid() == 0 {
-			err = e
-		}
+		err = keepOwner(f, old)
 	}
 	if err == nil {
 		_, err = f.Write(b)
@@ -416,8 +427,8 @@ func aboutFile(path string, err error) error {
 
 // writeInto writes to what is already there. It changes nothing until it knows
 // that the file will be private.
-func writeInto(path string, b []byte, flags int) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|flags, 0o600)
+func writeInto(path string, b []byte, follow bool) error {
+	f, err := openToWrite(path, follow)
 	if err != nil {
 		return err
 	}
@@ -434,32 +445,6 @@ func writeInto(path string, b []byte, flags int) error {
 		return err
 	}
 	return f.Close()
-}
-
-// mine says if a file belongs to this account.
-func mine(st os.FileInfo) bool {
-	sys, ok := st.Sys().(*syscall.Stat_t)
-	return ok && int(sys.Uid) == os.Geteuid()
-}
-
-// closeToOthers makes the folder with recordings private, if it was made with
-// open permissions. A folder that also holds other things is left alone:
-// WHYNOT_DIR could be /tmp or a home folder.
-func closeToOthers(dir string) {
-	st, err := os.Stat(dir)
-	if err != nil || !st.IsDir() || !mine(st) || st.Mode().Perm()&0o077 == 0 || st.Mode()&os.ModeSticky != 0 {
-		return
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return
-	}
-	for _, e := range entries {
-		if !ownName(e.Name()) && e.Name() != ".DS_Store" {
-			return
-		}
-	}
-	_ = os.Chmod(dir, 0o700)
 }
 
 var recordingName = regexp.MustCompile(`^\d{8}-\d{6}-[0-9a-f]{6}\.json$`)
@@ -489,7 +474,7 @@ func loadStored(path string) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err != nil || !mine(st) {
+	if !mine(f) {
 		return Snapshot{}, fmt.Errorf("%s %w. If you trust it, give its full path", path, errNotMine)
 	}
 	return read(f, path)

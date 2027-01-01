@@ -12,8 +12,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"golang.org/x/term"
 )
 
 type printer struct {
@@ -22,7 +20,7 @@ type printer struct {
 }
 
 func newPrinter(f *os.File) printer {
-	return printer{f, term.IsTerminal(int(f.Fd())) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"}
+	return printer{f, isTerminal(f) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" && readsEscapes(f)}
 }
 
 func (p printer) style(code, s string) string {
@@ -57,14 +55,6 @@ func clean(s string, limit int) string {
 var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 var plainWord = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
-
-func shellQuote(s string) string {
-	// Zsh expands an initial = as a path, even in an assignment value.
-	if plainWord.MatchString(s) && !strings.HasPrefix(s, "=") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
 
 // longestCopy is how much of a value goes in a line to copy. One that is cut
 // short would be wrong without looking wrong.
@@ -164,6 +154,10 @@ func (p printer) setup(s Snapshot) {
 		}
 	}
 	for _, r := range rows {
+		// Windows has nothing to say for some of these.
+		if s.OS == "windows" && (r[1] == "" || has([]string{"user", "umask", "open files"}, r[0])) {
+			continue
+		}
 		p.f("%-14s %s\n", r[0], clean(r[1], 400))
 	}
 	p.f("\n")
@@ -197,7 +191,7 @@ func (p printer) list(heads [2]string, factors []Factor, untested, unchecked []s
 		p.f("%s %s %s\n", pad("", 24), p.bold(pad(heads[0], 34)), p.bold(heads[1]))
 		for _, f := range factors {
 			if f.Name == "PATH" && f.Good != nil && f.Bad != nil {
-				g, b := strings.Split(*f.Good, ":"), strings.Split(*f.Bad, ":")
+				g, b := f.dirs()
 				p.f("%s %s %s\n", pad("PATH", 24), pad(fmt.Sprintf("%d folders", len(g)), 34), fmt.Sprintf("%d folders", len(b)))
 				p.only(heads[0], g, b)
 				p.only(heads[1], b, g)
@@ -338,7 +332,7 @@ func (p printer) cause(f Factor, lost string, place string, script bool) string 
 	case f.Name == "PATH" && f.Kind == "env" && len(f.Drop) > 0:
 		return "PATH also has " + folders(f.Drop) + " where it fails, so a different version of a program gets used"
 	case f.Kind == "env" && f.Name == "PATH" && f.Good != nil && f.Bad != nil:
-		g, b := strings.Split(*f.Good, ":"), strings.Split(*f.Bad, ":")
+		g, b := f.dirs()
 		if sameFolders(g, b) {
 			return "PATH lists folders in a different order, so a different version of a program gets used"
 		}
@@ -373,6 +367,9 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 	}
 	if f.Name == "PATH" && f.Kind == "env" {
 		value = fixed.Env["PATH"]
+	}
+	if s := systemFix(f, place, value); s != "" {
+		return s
 	}
 	switch f.Kind {
 	case "env":
@@ -477,6 +474,18 @@ func envFix(f Factor, place, value, lost string, fixed Context) string {
 		return inScript("BusyBox cron, as on Alpine, takes no variables in a crontab")
 	case "ssh":
 		return "add this line near the top of the script, since ssh does not load all of .bashrc or .zshrc:\n       " + export + note
+	case "sudo":
+		if f.Name == "PATH" {
+			what := "the program"
+			if lost != "" {
+				what = "`" + lost + "`"
+			}
+			return "use the full path of " + what + ", because sudo can reset PATH when sudoers sets `secure_path` (`--preserve-env=PATH` does not override it)"
+		}
+		if secret {
+			return "set it inside the script, or pass it with `sudo --preserve-env=" + f.Name + " ...` (requires `SETENV` in sudoers)"
+		}
+		return "set it near the top of the script:\n       " + export + "   (or `sudo --preserve-env=" + f.Name + " ...` if sudoers allows `SETENV`, or `sudo " + f.Name + "=" + quoted + " ...`)" + note
 	case "github", "clean-ci":
 		if f.Name == "SHELL" && fixed.Script != "" {
 			// A step does not look at the SHELL variable.
@@ -559,6 +568,10 @@ func crontabValue(v string) (line string, ok bool) {
 }
 
 func (p printer) report(r Report, recordedExit int, recordedErr string) {
+	if r.BadPlace == "sudo" && r.works(recordedExit) {
+		p.f("The command passed in the simulated sudo environment (%s).\n", runs(r.Runs))
+		return
+	}
 	switch r.Status {
 	case "found":
 		lost := lostProgram(r.Failure.Output, r.Fixed)
@@ -620,6 +633,9 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 		} else {
 			p.f("The command fails here too, so there is nothing to compare against.\n")
 			p.f("Get it working here first.\n")
+			if hint := commandHint(r.Failed); hint != "" {
+				p.f("%s\n", hint)
+			}
 		}
 		if r.Detail != "" {
 			p.f("  %s\n", clean(r.Detail, 200))
@@ -651,6 +667,27 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 	case "stopped":
 		p.f("Stopped after %d runs.\n", r.Runs)
 	}
+	if c := r.reportClue(recordedExit, recordedErr); c != "" {
+		p.f("\nA clue, not proven: %s\n", c)
+	}
+	for i, s := range r.Odd {
+		if i == 0 {
+			p.f("\nNot proven, but look at this:\n")
+		}
+		p.f("  %s\n", clean(s, 300))
+	}
+	if r.Script != "" {
+		p.f("\nTo find common mistakes in the script:  shellcheck %s\n", clean(shellQuote(r.Script), 300))
+	}
+	p.untested("\nDifferences whynot cannot test here", r.Untested)
+	p.unchecked(r.Unchecked)
+}
+
+// Keep unproven hints separate from the causes established by test runs.
+func (r Report) reportClue(recordedExit int, recordedErr string) string {
+	if r.Status == "found" || r.Status == "needs-input" || r.works(recordedExit) {
+		return ""
+	}
 	c := ""
 	if f := newFailing(r.Failed, r.Failure.Code); r.Status == "bad-passes" { // it only failed when it was recorded
 		f.code = recordedExit
@@ -667,20 +704,7 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 			c = localeWarningClue(r.Failure.Output)
 		}
 	}
-	if c != "" {
-		p.f("\nA clue, not proven: %s\n", c)
-	}
-	for i, s := range r.Odd {
-		if i == 0 {
-			p.f("\nNot proven, but look at this:\n")
-		}
-		p.f("  %s\n", clean(s, 300))
-	}
-	if r.Script != "" {
-		p.f("\nTo find common mistakes in the script:  shellcheck %s\n", clean(shellQuote(r.Script), 300))
-	}
-	p.untested("\nDifferences whynot cannot test here", r.Untested)
-	p.unchecked(r.Unchecked)
+	return c
 }
 
 func runs(n int) string {
@@ -701,4 +725,29 @@ func (p printer) about(notes []string) {
 	for _, n := range notes {
 		p.f("\nNote: %s\n", clean(n, 2000))
 	}
+}
+
+// commandHint explains why a bare command may not be found.
+func commandHint(c Context) string {
+	argv := c.argv()
+	if len(argv) == 0 {
+		return ""
+	}
+
+	name := argv[0]
+	if name == "" || strings.ContainsAny(name, `/\\`) {
+		return ""
+	}
+
+	_, _, err := findProgram(name, c)
+	if err == nil || !strings.HasSuffix(err.Error(), ": command not found") {
+		return ""
+	}
+
+	displayName := clean(name, 100)
+	if executable(filepath.Join(c.Cwd, name)) {
+		return fmt.Sprintf("`%s` is in this folder. Run it as `./%s`.", displayName, displayName)
+	}
+
+	return fmt.Sprintf("If `%s` is an alias or a function, only your own shell knows it. Give whynot the command that it stands for.", displayName)
 }

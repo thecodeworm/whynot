@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # ready_for_review runs the Mac jobs once a draft is ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
     - cron: "17 6 * * 1" # weekly, to catch newly reported vulnerabilities
 permissions:
@@ -40,7 +42,9 @@ jobs:
       matrix:
         # GitHub is often short on Apple Silicon Macs, and a job that never gets
         # one fails. So they run weekly and before a release, not on every change.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm","macos-15-intel"]'
+        # Drafts skip the Mac too, until they are ready for review.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !github.event.pull_request.draft && '["ubuntu-latest","ubuntu-24.04-arm","macos-15-intel"]'
+          || github.event_name == 'pull_request' && '["ubuntu-latest","ubuntu-24.04-arm"]'
           || github.event_name == 'push' && '["ubuntu-latest"]'
           || '["ubuntu-latest","ubuntu-24.04-arm","macos-15-intel","macos-26"]') }}
     runs-on: ${{ matrix.os }}
@@ -57,6 +61,7 @@ jobs:
         if: matrix.os != 'ubuntu-24.04-arm'
         run: |
           go vet ./...
+          GOOS=windows go vet ./...
           go test -count=1 -v ./...
       - run: go build -o "$RUNNER_TEMP/whynot" .
 
@@ -166,6 +171,20 @@ jobs:
             ${{ steps.setup.outcome }}
         run: test "$OUTCOMES" = "failure failure failure failure"
 
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      # Tests that need a Unix shell are skipped, and say so.
+      - run: go test -count=1 -v ./...
+
+  # The action itself does not run on Windows, and has to say so.
   windows:
     if: github.event_name == 'pull_request'
     runs-on: windows-latest

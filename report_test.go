@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -131,6 +133,7 @@ func (s *shellFuzzProcess) close() error {
 }
 
 func TestShellFuzzRoundTripLargeBatch(t *testing.T) {
+	needsUnix(t, "sh")
 	path, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("sh is unavailable")
@@ -164,6 +167,7 @@ func TestShellFuzzRoundTripLargeBatch(t *testing.T) {
 // FuzzShellValue batches NUL-separated values through each available shell.
 // It starts with TestShellValue's cases and skips intentional placeholders.
 func FuzzShellValue(f *testing.F) {
+	needsUnix(f, "sh")
 	f.Add([]byte(strings.Join([]string{"plain", "", "a b", "it's", "one\ntwo", "tab\tand \\n 50%\n'x'", "\n", "ends\n\n", "caf\xe9", "\x1b[31mred", "a\u202eb\u00a0", "日本\n語", "$(x) `y` $z\n!", "-\xe30", "+\x01", "=RR", "__whynot_fuzz_end__", strings.Repeat("x", 3000)}, "\x00")))
 	const maxBatchValues = 8
 	shells := make(map[string]*shellFuzzProcess)
@@ -262,6 +266,7 @@ func FuzzCrontabValue(f *testing.F) {
 
 // What a person copies has to hold the same value.
 func TestShellValue(t *testing.T) {
+	needsUnix(t, "sh")
 	for _, v := range []string{"plain", "", "a b", "it's", "one\ntwo", "tab\tand \\n 50%\n'x'", "\n", "ends\n\n", "caf\xe9", "\x1b[31mred", "a\u202eb\u00a0", "日本\n語", "$(x) `y` $z\n!", "-\xe30", "+\x01", "=RR"} {
 		text, note := shellValue(v)
 		if !printable(text) {
@@ -305,6 +310,7 @@ func TestCrontabValue(t *testing.T) {
 }
 
 func TestFixesForUnusualValues(t *testing.T) {
+	needsUnix(t, "lines for a Unix shell")
 	long := strings.Repeat("x", 3000)
 	for _, c := range []struct {
 		name, value, place, want string
@@ -422,6 +428,7 @@ func TestSameSetupIsTried(t *testing.T) {
 }
 
 func TestClueOnlyNamesPrograms(t *testing.T) {
+	needsUnix(t, "ls")
 	f := failing{code: 1, c: Context{Cwd: "/", Env: map[string]string{"PATH": "/usr/bin:/bin"}}}
 	for output, want := range map[string]string{
 		"user sam: not found":                     "",
@@ -441,6 +448,7 @@ func TestClueOnlyNamesPrograms(t *testing.T) {
 }
 
 func TestBashClue(t *testing.T) {
+	needsUnix(t, "sh")
 	b := newBox(t)
 	b.write("bash.sh", "#!/bin/bash\n")
 	b.write("env.sh", "#!/usr/bin/env bash\n")
@@ -591,5 +599,120 @@ func TestLocaleWarningDoesNotHideRecordedClue(t *testing.T) {
 	out, code := b.whynot(side{}, "explain", "--yes")
 	if code != 3 || !strings.Contains(out, "A clue, not proven: `faketool`") {
 		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+func TestGoodFailsCommandHints(t *testing.T) {
+	needsUnix(t, "programs without an extension")
+	dir := t.TempDir()
+	emptyPath := filepath.Join(dir, "empty-path")
+	if err := os.Mkdir(emptyPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	script := filepath.Join(dir, "backup.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		ctx  Context
+		want string
+		not  string
+	}{
+		{
+			name: "local executable",
+			ctx: Context{
+				Argv: []string{"backup.sh"},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			want: "`backup.sh` is in this folder. Run it as `./backup.sh`.",
+		},
+		{
+			name: "alias or function",
+			ctx: Context{
+				Argv: []string{"ll"},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			want: "If `ll` is an alias or a function, only your own shell knows it.",
+		},
+		{
+			name: "explicit script path",
+			ctx: Context{
+				Argv: []string{"./backup.sh"},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			not: "only your own shell knows it",
+		},
+
+		{
+			name: "missing relative Unix path",
+			ctx: Context{
+				Argv: []string{"./missing.sh"},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			not: "only your own shell knows it",
+		},
+		{
+			name: "missing relative Windows path",
+			ctx: Context{
+				Argv: []string{`.\missing.ps1`},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			not: "only your own shell knows it",
+		},
+		{
+			name: "absolute Windows backslash path",
+			ctx: Context{
+				Argv: []string{`C:\scripts\missing.ps1`},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			not: "only your own shell knows it",
+		},
+		{
+			name: "absolute Windows slash path",
+			ctx: Context{
+				Argv: []string{`C:/scripts/missing.ps1`},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			not: "only your own shell knows it",
+		},
+		{
+			name: "shell command",
+			ctx: Context{
+				Script: "ll",
+				Cwd:    dir,
+				Env:    map[string]string{"PATH": emptyPath, "SHELL": "/bin/sh"},
+			},
+			not: "only your own shell knows it",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			p := printer{w: &out}
+			p.report(Report{
+				Status:  "good-fails",
+				Failed:  tt.ctx,
+				Failure: Result{Code: 127, Output: "ll: command not found"},
+			}, 127, "")
+
+			got := out.String()
+			if tt.want != "" && !strings.Contains(got, tt.want) {
+				t.Errorf("output does not contain %q:\n%s", tt.want, got)
+			}
+			if tt.not != "" && strings.Contains(got, tt.not) {
+				t.Errorf("output unexpectedly contains %q:\n%s", tt.not, got)
+			}
+		})
 	}
 }

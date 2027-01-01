@@ -1,4 +1,8 @@
+//go:build unix
+
 package main
+
+// Modes, owners, links and named pipes, as Unix has them.
 
 import (
 	"bytes"

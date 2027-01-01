@@ -159,6 +159,9 @@ func codeBlock(s string) string {
 // there are limited to letters, digits and _.+-
 func summaryClue(code int, output string, c Context) string {
 	f := newFailing(c, code) // the output is all there is: not which script ran
+	if s := unsetClue(output, c.Env); s != "" {
+		return s
+	}
 	if s := textClue(output, f); s != "" {
 		return s
 	}
@@ -313,8 +316,8 @@ func setupDiff(there, here Snapshot, output string) string {
 
 	// PATH folders from another computer rarely exist here, so only show a few.
 	var dirs []string
-	have := strings.Split(b.Env["PATH"], ":")
-	for _, d := range strings.Split(g.Env["PATH"], ":") {
+	have := splitPathOf(here.OS, b.Env["PATH"])
+	for _, d := range splitPathOf(there.OS, g.Env["PATH"]) {
 		if d != "" && !has(have, d) && !has(dirs, d) {
 			dirs = append(dirs, d)
 		}

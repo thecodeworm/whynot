@@ -1,6 +1,11 @@
+//go:build unix
+
 package main
 
+// Signals and sessions, as Unix has them.
+
 import (
+	"bytes"
 	"io"
 	"os"
 	"os/exec"
@@ -145,6 +150,35 @@ func TestSignalsWithATerminal(t *testing.T) {
 		got, _ := os.ReadFile(b.dir + "/got")
 		if code := cmd.ProcessState.ExitCode(); code != 9 || len(got) != 8 {
 			t.Errorf("%s twice: exit %d, the command got %d", name, code, len(got)/4)
+		}
+	}
+}
+
+// Cancelling a CI job signals whynot alone, with no terminal.
+func TestRecordPassesSignalsOn(t *testing.T) {
+	t.Parallel()
+	for _, s := range []syscall.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGUSR1} {
+		if signal.Ignored(s) {
+			continue // the tests run in the background, and that is passed on too
+		}
+		b := newBox(t)
+		cmd := exec.Command(self, "record", "-o", "r.json", "--", "/bin/sh", "-c",
+			"trap 'echo got it; exit 9' INT QUIT TERM USR1; touch ready; i=0; while [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done")
+		cmd.Dir = b.dir
+		cmd.Env = []string{"WHYNOT_TEST_MAIN=1", "HOME=" + b.dir, "PATH=/usr/bin:/bin"}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		for i := 0; i < 100 && !exists(b.dir+"/ready"); i++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+		_ = cmd.Process.Signal(s)
+		_ = cmd.Wait()
+		if code := cmd.ProcessState.ExitCode(); code != 9 || !strings.Contains(out.String(), "got it") {
+			t.Errorf("%v: exit %d, %q", s, code, out.String())
 		}
 	}
 }
