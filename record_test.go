@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"strings"
@@ -55,5 +56,47 @@ func TestClueFromTheRecordedError(t *testing.T) {
 	out, code := b.whynot(side{}, "explain", "--yes")
 	if code != 3 || !strings.Contains(out, "still passes") || !strings.Contains(out, "A clue, not proven: `faketool`") {
 		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+// Record runs exec.Cmd.Start; replay can run syscall.Exec in the resource-limit
+// helper. Both must distinguish an absent interpreter from an unusable path.
+func TestBrokenInterpreterExitParity(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, interpreter string
+		want              int
+	}{
+		{"not-directory", "plain.txt/python3", 126},
+		{"symlink-loop", "loop", 126},
+		{"missing", "does-not-exist", 127},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			b := newBox(t)
+			b.write("plain.txt", "x")
+			if err := os.Symlink("loop", b.dir+"/loop"); err != nil {
+				t.Fatal(err)
+			}
+			b.write("job", "#!"+b.dir+"/"+test.interpreter+"\nexit 0\n")
+			out, code := b.whynot(side{}, "record", "-o", "r.json", "--", "./job")
+			if code != test.want {
+				t.Errorf("record exit %d, want %d: %s", code, test.want, out)
+			}
+			snap, err := loadFile(b.dir + "/r.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.ExitCode != test.want {
+				t.Errorf("stored exit %d, want %d", snap.ExitCode, test.want)
+			}
+			out, code = b.whynot(side{}, "ci", "--yes", "--json", "--", "./job")
+			var answer jsonAnswer
+			if err := json.Unmarshal([]byte(out), &answer); err != nil {
+				t.Fatalf("replay JSON: %v: %s", err, out)
+			}
+			if code != 3 || answer.Status != "good-fails" || answer.ExitCode != test.want {
+				t.Errorf("replay process exit %d, JSON exit %d, want 3/%d: %s", code, answer.ExitCode, test.want, out)
+			}
+		})
 	}
 }

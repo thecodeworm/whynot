@@ -133,8 +133,6 @@ If it passes, nothing changes. If it fails, the step fails with the same exit
 code, and the job's summary page shows the end of the output and a likely
 cause. With one failing run there is no proof, so it is labeled a clue.
 For example, if `timeout` or `nohup` cannot find a program, the clue names it.
-It also recognizes missing Python and Node packages. For Python, check which
-interpreter ran the command. Node file paths such as `./config` are ignored.
 
 **The command runs once.** The action never uses `explain` or `cron`, so it is
 safe for a deploy.
@@ -234,8 +232,7 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
 - **Find causes outside that list,** such as a missing file, the network, or
   different program versions on two machines. It says "Not explained" instead
   of guessing. When the error itself says enough, it adds a clue, labeled as not
-  proven: missing folders and broken links, a missing program on the `#!` line
-  of a script, sudo passwords, files that
+  proven: missing folders and broken links, sudo passwords, files that
   belong to someone else, options that differ
   between Mac and Linux, locale errors and warnings (such as Python's ASCII
   codec error or `setlocale` warnings), and hidden characters or Windows line
@@ -278,7 +275,10 @@ For `whynot cron --yes --json -- date +%F`, it also warns that cron treats
 | 2 | wrong usage, or you said no | same |
 | 3 | no clear answer | same |
 
-`record` always exits with your command's own code.
+`record` always exits with your command's own code. For an executable script
+whose interpreter cannot be started, `record` and replay report 127 if the
+interpreter is missing, or 126 if its path runs through a regular file or a
+symlink loop. In replay, this is the command's `exit_code` in `--json`.
 
 ## Secrets
 

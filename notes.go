@@ -379,25 +379,9 @@ func localeWarningClue(output string) string {
 	return ""
 }
 
-// Match package names only. A relative or absolute file path is not a package.
-var (
-	missingPython = regexp.MustCompile(`ModuleNotFoundError: No module named '([A-Za-z_][A-Za-z0-9_]*)'`)
-	missingNode   = regexp.MustCompile(`Error: Cannot find module '((?:@[A-Za-z0-9_-][A-Za-z0-9_.-]*/)?[A-Za-z0-9_-][A-Za-z0-9_.-]*)'`)
-)
-
-func packageClue(output string) string {
-	if m := missingPython.FindStringSubmatch(output); m != nil && !isSecret("", m[1]) {
-		return "the Python package " + m[1] + " is not installed there, or a different Python ran the command."
-	}
-	if m := missingNode.FindStringSubmatch(output); m != nil && !isSecret("", m[1]) {
-		return "the Node package " + m[1] + " is not installed there."
-	}
-	return ""
-}
-
 // errorClue explains errors that mean the same wherever they happen.
 func errorClue(output string) string {
-	for _, f := range []func(string) string{windowsClue, sshClue, sudoClue, packageClue, localeErrorClue, processorClue, libraryClue, dockerClue, screenClue} {
+	for _, f := range []func(string) string{windowsClue, sshClue, sudoClue, localeErrorClue, processorClue, libraryClue, dockerClue, screenClue} {
 		if s := f(output); s != "" {
 			return s
 		}
@@ -418,9 +402,6 @@ func textClue(output string, f failing) string {
 
 // fileClue looks up the files that an error names.
 func fileClue(output string, f failing) string {
-	if s := shebangClue(output, f.cwd()); s != "" {
-		return s
-	}
 	if s := missingClue(output, f.cwd()); s != "" {
 		return s
 	}

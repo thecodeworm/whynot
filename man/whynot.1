@@ -106,8 +106,6 @@ If
 or
 .Xr nohup 1
 cannot find a program, the clue names it.
-It names missing Python and Node packages and suggests checking the Python interpreter.
-Relative and absolute Node file paths do not trigger a package clue.
 It also adds clues for Python ASCII locale errors and
 .Ql setlocale
 warnings, without letting a warning hide a more specific clue.
@@ -125,9 +123,6 @@ Another clue says when Docker cannot be reached, or this account may not use it.
 Others say when a program needs a screen, or
 .Ev TERM
 is not set.
-When a script is there, but the program on its
-.Ql #!
-line is not, the clue names both.
 The GitHub Action uses this report.
 .It Cm list
 Show recordings, newest first.
@@ -226,6 +221,13 @@ No clear answer.
 .Pp
 .Cm record
 exits with the command's own code.
+For an executable script whose interpreter cannot be started, recording and
+replay report 127 if the interpreter is missing, or 126 if its path runs
+through a regular file or a symbolic link loop.
+In replay this is the command's
+.Dv exit_code
+in
+.Fl -json .
 .Sh EXAMPLES
 Will this work in cron?
 .Pp

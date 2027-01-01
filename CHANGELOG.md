@@ -8,10 +8,10 @@ a minor version may change how commands behave.
 ### Fixed
 - A long error line from your command, such as one that starts with a very long
   path, is now shortened in the middle, so the reason at its end still shows
-  (#156).
-- `diff` and `explain` show the part of a long value where the two sides
-  differ, so two values that differ only near the end no longer look the same
-  (#96).
+  (by @anubrat1606, #156).
+- Recording and replay agree on exit 126 when a script interpreter path
+  runs through a regular file or a symlink loop. A missing interpreter
+  still reports 127 (#161).
 - `diff` and `--list` now show differences in host name, operating system
   and processor (#98).
 - `whynot cron --json` includes the warning about `%` in `setup_notes` when
@@ -19,8 +19,8 @@ a minor version may change how commands behave.
   Fixed by Muhammad Usama (@MUHAMMADUSAMA64874) in #100.
 
 ### Added
-- Clues for missing Python and Node packages, including scoped Node packages.
-  Thanks to @tanishkavg08-ui, in #144.
+- A clue that names the variable when a shell says it is not set, for bash,
+  dash, zsh and BusyBox messages (#102).
 - A clue when a program may be damaged or built for another processor or
   operating system (by @SuNeK9).
 - Clues when a program cannot start because a shared library is missing, on
@@ -30,8 +30,6 @@ a minor version may change how commands behave.
   including the new messages of Docker 29 (by @SamsonEnochRepos).
 - Clues when a program needs a screen, such as a browser or Matplotlib, or
   when `TERM` is not set (by @SamsonEnochRepos).
-- A clue when a script is there, but the program on its `#!` line is not
-  (by @SamsonEnochRepos).
 - The GitHub Action exposes `exit-code` and `clue` for later steps.
   `whynot summary --clue-file FILE` also saves the clue separately (by @sam2900).
 - Clues for Python `UnicodeEncodeError: 'ascii' codec` errors and shell

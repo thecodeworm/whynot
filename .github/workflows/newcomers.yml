@@ -3,7 +3,8 @@
 name: newcomers
 on:
   pull_request:
-    types: [opened, reopened, edited, synchronize, labeled, unlabeled]
+    # Not synchronize: the check reads the description, labels and author, not the commits.
+    types: [opened, reopened, edited, labeled, unlabeled]
 permissions: {}
 concurrency:
   group: newcomers-${{ github.event.pull_request.number }}

@@ -161,32 +161,6 @@ func TestChildHelperPreservesArgvEnvAndNoShebang(t *testing.T) {
 	}
 }
 
-// whynot compares exit codes, so naming the file in the message must not turn a
-// 127 into a 126.
-func TestReplayNamesTheFileAndKeeps127(t *testing.T) {
-	t.Parallel()
-	b := newBox(t)
-	b.write("file", "not a directory\n")
-	b.write("under.sh", "#!"+b.dir+"/file/sh\necho hi\n")
-	b.write("loop.sh", "#!"+b.dir+"/loop\necho hi\n")
-	if err := os.Symlink("loop", b.dir+"/loop"); err != nil {
-		t.Fatal(err)
-	}
-	for script, why := range map[string]string{
-		"under.sh": "not a directory",
-		"loop.sh":  "too many levels of symbolic links",
-	} {
-		path := b.dir + "/" + script
-		out, _ := b.whynot(side{}, "cron", "--yes", "--json", "--", path)
-		if !strings.Contains(out, `"exit_code": 127`) {
-			t.Errorf("%s: want exit code 127\n%s", script, out)
-		}
-		if want := "fork/exec " + path + ": " + why; !strings.Contains(out, want) {
-			t.Errorf("%s: want %q\n%s", script, want, out)
-		}
-	}
-}
-
 func TestWindowsSkipsUnsupportedLimitsOnReplay(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows-specific replay behavior")

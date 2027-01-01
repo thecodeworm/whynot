@@ -159,6 +159,9 @@ func codeBlock(s string) string {
 // there are limited to letters, digits and _.+-
 func summaryClue(code int, output string, c Context) string {
 	f := newFailing(c, code) // the output is all there is: not which script ran
+	if s := unsetClue(output, c.Env); s != "" {
+		return s
+	}
 	if s := textClue(output, f); s != "" {
 		return s
 	}
