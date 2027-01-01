@@ -16,8 +16,6 @@ a minor version may change how commands behave.
   Fixed by Muhammad Usama (@MUHAMMADUSAMA64874) in #100.
 
 ### Added
-- A clue when a server cannot be reached: a name that could not be looked up,
-  or a port where nothing listens (#103).
 - A clue that names the variable when a shell says it is not set, for bash,
   dash, zsh and BusyBox messages (#102).
 - A clue when a program may be damaged or built for another processor or
