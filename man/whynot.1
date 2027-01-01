@@ -125,6 +125,8 @@ cannot find a program, the clue names it.
 It also adds clues for certificate errors, Python ASCII locale errors and
 .Ql setlocale
 warnings, without letting a warning hide a more specific clue.
+If the log offers no clue, exit status 137 suggests SIGKILL (often a memory
+limit), and exit status 143 suggests SIGTERM (such as a cancellation or timeout).
 For
 .Ql Exec format error
 or
