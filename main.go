@@ -138,21 +138,32 @@ func run(args []string) int {
 
 // suggestCommand returns a close command name, resolving ties alphabetically.
 func suggestCommand(input string) string {
+	inputLength := len([]rune(input))
+
+	if inputLength < 3 {
+		return ""
+	}
+
+	maxDistance := 2
+	if inputLength <= 4 {
+		maxDistance = 1
+	}
+
 	best := ""
-	bestDistance := 3
+	bestDistance := maxDistance + 1
 
 	for command := range commandHelp {
 		distance := editDistance(input, command)
 
 		if distance < bestDistance ||
-			(distance == bestDistance && distance <= 2 &&
+			(distance == bestDistance && distance <= maxDistance &&
 				(best == "" || command < best)) {
 			best = command
 			bestDistance = distance
 		}
 	}
 
-	if bestDistance > 2 {
+	if bestDistance > maxDistance {
 		return ""
 	}
 

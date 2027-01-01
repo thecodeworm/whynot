@@ -59,14 +59,23 @@ func TestUnknownCommandSuggestions(t *testing.T) {
 func TestUnknownCommandWithoutSuggestion(t *testing.T) {
 	b := newBox(t)
 
-	out, code := b.whynot(side{}, "./backup.sh")
+	for _, input := range []string{
+		"./backup.sh",
+		"ls",
+		"git",
+		"test",
+		"bash",
+		"",
+	} {
+		out, code := b.whynot(side{}, input)
 
-	if code != 2 {
-		t.Errorf("expected exit code 2, got %d", code)
-	}
+		if code != 2 {
+			t.Errorf("%q: expected exit code 2, got %d", input, code)
+		}
 
-	if strings.Contains(out, "Did you mean") {
-		t.Errorf("unexpected suggestion:\n%s", out)
+		if strings.Contains(out, "Did you mean") {
+			t.Errorf("%q: unexpected suggestion:\n%s", input, out)
+		}
 	}
 }
 
