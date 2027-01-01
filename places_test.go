@@ -144,6 +144,7 @@ func TestPlaces(t *testing.T) {
 
 // Checked without running anything, because CI machines often have Node already.
 func TestSuggestsSetupAction(t *testing.T) {
+	needsUnix(t, "whynot ci")
 	f := Factor{Kind: "env", Name: "PATH", Good: ptr("/x/bin"), Add: []string{"/x/bin"}}
 	if got := fix(f, "clean-ci", Context{}, "node"); !strings.Contains(got, "actions/setup-node") {
 		t.Error(got)
@@ -168,6 +169,7 @@ func TestTimeZoneWithoutTZ(t *testing.T) {
 }
 
 func TestEnvAndDiff(t *testing.T) {
+	needsUnix(t, "a PATH with colons")
 	t.Parallel()
 	b := newBox(t)
 	b.write("sub/x", "")
@@ -267,8 +269,85 @@ func TestWhereVariablesComeFrom(t *testing.T) {
 	}
 }
 
+func TestFishStartupSources(t *testing.T) {
+	needsUnix(t, "paths with forward slashes")
+	const config = ".config/fish/config.fish"
+	const first = ".config/fish/conf.d/10-tools.fish"
+	const second = ".config/fish/conf.d/20-other.fish"
+	for _, c := range []struct {
+		name   string
+		files  map[string]string
+		factor Factor
+		want   string
+	}{
+		{"config", map[string]string{config: "set -gx REGION eu\n"}, Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, "~/" + config + " line 1"},
+		{"conf.d", map[string]string{first: "\nset -gx REGION eu\n"}, Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, "~/" + first + " line 2"},
+		{"PATH", map[string]string{first: "fish_add_path ~/tools\n"}, Factor{Kind: "env", Name: "PATH", Good: ptr("/usr/bin"), Add: []string{"HOME/tools"}}, "~/" + first + " line 1"},
+		{"two conf.d files", map[string]string{first: "set -gx REGION eu\n", second: "set -gx REGION eu\n"}, Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, ""},
+		{"conf.d and config", map[string]string{first: "set -gx REGION eu\n", config: "set -gx REGION eu\n"}, Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, ""},
+		{"ignore other extensions", map[string]string{".config/fish/conf.d/tools.txt": "set -gx REGION eu\n"}, Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBox(t)
+			for name, body := range c.files {
+				b.write(name, body)
+			}
+			for i, folder := range c.factor.Add {
+				c.factor.Add[i] = strings.ReplaceAll(folder, "HOME", b.dir)
+			}
+			good := Context{Env: map[string]string{"HOME": b.dir, "SHELL": "/usr/bin/fish"}}
+			if got := whereSet(c.factor, good); got != c.want {
+				t.Errorf("whereSet = %q, want %q", got, c.want)
+			}
+			for _, place := range []string{"cron", "ssh"} {
+				got := notes([]Factor{c.factor}, Result{}, good, place, true)
+				if c.want == "" {
+					if len(got) != 0 {
+						t.Errorf("unexpected Why for %s: %q", place, got)
+					}
+					continue
+				}
+				want := c.factor.Name + " comes from " + c.want + ". Fish reads that file at startup, even without a terminal."
+				if len(got) != 1 || got[0] != want {
+					t.Errorf("notes for %s = %q, want %q", place, got, want)
+				}
+			}
+		})
+	}
+	b := newBox(t)
+	b.write(second, "set -gx REGION eu\n")
+	b.write(first, "set -gx REGION eu\n")
+	b.write(config, "set -gx REGION eu\n")
+	b.write(".config/fish/conf.d/not-fish.txt", "ignored\n")
+	if got := strings.Join(startupFiles("fish", b.dir), "|"); got != first+"|"+second+"|"+config {
+		t.Errorf("startup order = %q", got)
+	}
+}
+
+func TestManagerStartupHints(t *testing.T) {
+	needsUnix(t, "paths with forward slashes")
+	for _, c := range []struct{ dir, setup string }{
+		{".bun/bin", "export BUN_INSTALL=\"$HOME/.bun\"\nexport PATH=\"$BUN_INSTALL/bin:$PATH\""},
+		{".deno/bin", "export DENO_INSTALL=\"$HOME/.deno\"\nexport PATH=\"$DENO_INSTALL/bin:$PATH\""},
+		{"miniconda3/envs/3.12/bin", "conda activate 3.12"},
+	} {
+		b := newBox(t)
+		b.write(".bashrc", "# tools\n"+c.setup+"\n")
+		dir := filepath.Join(b.dir, c.dir)
+		good := Context{Env: map[string]string{"HOME": b.dir, "SHELL": "/bin/bash"}}
+		if got := whereSet(Factor{Kind: "env", Name: "PATH", Add: []string{dir}}, good); got != "~/.bashrc line 2" {
+			t.Errorf("%s: got %q, want ~/.bashrc line 2", c.dir, got)
+		}
+		if got := versionedBy(dir); got != "" {
+			t.Errorf("%s: unexpected version warning for %s", c.dir, got)
+		}
+	}
+}
+
 func TestFolderOfOneVersion(t *testing.T) {
 	for dir, want := range map[string]string{
+		"/home/sam/.bun/1.2/bin":                           "",
+		"/home/sam/.deno/2.0/bin":                          "",
 		"/home/user1/.volta/bin":                           "",
 		"/home/user1/.volta/tools/image/node/20.0.0/bin":   "volta",
 		"/home/sam/.nvm/versions/node/v24.1.0/bin":         "nvm",

@@ -81,6 +81,9 @@ Fix:
        PATH=/usr/bin:/bin:/home/sam/.nvm/versions/node/v24.1.0/bin
 ```
 
+For fish, startup-file clues also scan `~/.config/fish/conf.d/*.fish` before
+`config.fish`. [Fish reads these files in non-interactive shells too](https://fishshell.com/docs/current/#configuration), so a terminal is not required. If two files set the same variable, whynot does not name a source.
+
 **It works in one place and fails in another.** Record it in both, then ask:
 
 ```
@@ -133,6 +136,10 @@ If it passes, nothing changes. If it fails, the step fails with the same exit
 code, and the job's summary page shows the end of the output and a likely
 cause. With one failing run there is no proof, so it is labeled a clue.
 For example, if `timeout` or `nohup` cannot find a program, the clue names it.
+
+When a command is not found, the report suggests `./` for an
+executable in the current directory. It also explains that aliases and shell functions are
+only available in the interactive shell.
 
 **The command runs once.** The action never uses `explain` or `cron`, so it is
 safe for a deploy.
@@ -204,7 +211,7 @@ Good to know:
 
 | In your terminal | There | You see |
 | --- | --- | --- |
-| nvm, pyenv, Go or Homebrew is in PATH | cron has only `/usr/bin:/bin` | `command not found`, exit 127 |
+| nvm, pyenv, Bun, Deno, a conda environment, Go or Homebrew is in PATH | cron has only `/usr/bin:/bin` | `command not found`, exit 127 |
 | You are in the project folder | cron starts in your home folder, CI at the top of the checkout | `No such file or directory` |
 | bash or zsh runs it | cron uses `sh`, which is dash on Debian and Ubuntu | `[[: not found`, `unexpected operator` |
 | Your local time zone | CI machines use UTC | dates off by a day |
@@ -233,7 +240,7 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   different program versions on two machines. It says "Not explained" instead
   of guessing. When the error itself says enough, it adds a clue, labeled as not
   proven: missing folders and broken links, sudo passwords, files that
-  belong to someone else, options that differ
+  belong to someone else, certificate errors, options that differ
   between Mac and Linux, locale errors and warnings (such as Python's ASCII
   codec error or `setlocale` warnings), and hidden characters or Windows line
   endings in a script. For `Exec format error` or `bad CPU type in executable`,
@@ -259,7 +266,15 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
 - **End everything a test run starts, on a Mac.** A program that moves to its own
   session, as daemons do, keeps running after the test. On Linux whynot ends it, unless
   whynot was started by `exec` from a script with other programs in the background.
-- **Run on Windows.**
+- **Do everything on Windows.** `record`, `explain`, `env` and `diff` work there, also
+  for batch files. Install whynot with Go. `cron`, `ci` and `ssh` do not work yet.
+  A test run has no terminal, so a difference in that is listed, not tested. Limits,
+  file permissions, and the errors of `cmd` and PowerShell are not looked at. `-c`
+  runs code with `cmd`, unless `SHELL` names another shell. A folder in `WHYNOT_DIR`
+  is only as private as the one it is in.
+
+Each "Not explained" answer has its own next step: see
+[docs/answers.md](docs/answers.md).
 
 ## In scripts
 
@@ -267,6 +282,9 @@ Add `--yes` to skip the question and `--json` for output a program can read. In
 `--json`, `setup_notes` holds what whynot had to assume about cron or ssh here.
 For `whynot cron --yes --json -- date +%F`, it also warns that cron treats
 `%` as a line break. BusyBox cron treats it literally.
+
+The `clue` string and `odd_characters` list give unproven hints, separate from
+`causes`. They are `""` and `[]` when there are no hints.
 
 | Exit code | `cron`, `ci`, `ssh` | `explain` |
 | --- | --- | --- |

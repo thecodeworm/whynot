@@ -138,6 +138,7 @@ func TestMacOSAddressSpaceUntested(t *testing.T) {
 }
 
 func TestChildHelperPreservesArgvEnvAndNoShebang(t *testing.T) {
+	needsUnix(t, "/bin/sh")
 	t.Parallel()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "check.sh")

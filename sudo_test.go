@@ -63,6 +63,7 @@ func TestDetectPlaceSudo(t *testing.T) {
 }
 
 func TestSudoEnvFix(t *testing.T) {
+	needsUnix(t, "lines for a Unix shell")
 	strp := func(s string) *string { return &s }
 
 	region := Factor{Kind: "env", Name: "REGION", Good: strp("eu"), Bad: nil}

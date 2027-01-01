@@ -34,18 +34,20 @@ type jsonDifferences struct {
 }
 
 type jsonAnswer struct {
-	Status      string      `json:"status"`
-	Differences int         `json:"differences"`
-	Runs        int         `json:"runs"`
-	Causes      []jsonCause `json:"causes"`
-	Notes       []string    `json:"notes"`
-	ExitCode    int         `json:"exit_code"`
-	TimedOut    bool        `json:"timed_out"`
-	Error       string      `json:"error"`
-	Untested    []string    `json:"untested"`
-	Hidden      []string    `json:"hidden"`
-	Cut         *cronCut    `json:"cut_at_percent,omitempty"`
-	About       []string    `json:"setup_notes"`
+	Status        string      `json:"status"`
+	Differences   int         `json:"differences"`
+	Runs          int         `json:"runs"`
+	Causes        []jsonCause `json:"causes"`
+	Notes         []string    `json:"notes"`
+	Clue          string      `json:"clue"`
+	OddCharacters []string    `json:"odd_characters"`
+	ExitCode      int         `json:"exit_code"`
+	TimedOut      bool        `json:"timed_out"`
+	Error         string      `json:"error"`
+	Untested      []string    `json:"untested"`
+	Hidden        []string    `json:"hidden"`
+	Cut           *cronCut    `json:"cut_at_percent,omitempty"`
+	About         []string    `json:"setup_notes"`
 }
 
 type jsonRecording struct {
@@ -110,9 +112,10 @@ func differences(fs []Factor, untested, hidden []string) jsonDifferences {
 	return d
 }
 
-func (r Report) answer() jsonAnswer {
+func (r Report) answer(recordedExit int, recordedErr string) jsonAnswer {
 	a := jsonAnswer{
 		Status: r.Status, Differences: r.Total, Runs: r.Runs, Causes: []jsonCause{}, Notes: list(r.Notes),
+		Clue: r.reportClue(recordedExit, recordedErr), OddCharacters: list(r.Odd),
 		ExitCode: r.Failure.Code, TimedOut: r.Failure.TimedOut, Error: r.Failure.Output,
 		Untested: list(r.Untested), Hidden: list(r.Unchecked), Cut: r.Cut, About: list(r.About),
 	}

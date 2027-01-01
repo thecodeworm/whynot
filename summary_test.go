@@ -102,6 +102,7 @@ func TestSummaryNeverCutsValues(t *testing.T) {
 }
 
 func TestSummaryClue(t *testing.T) {
+	needsUnix(t, "ls")
 	c := Context{Env: map[string]string{"PATH": "/usr/bin:/bin"}, Cwd: "/"}
 	for _, tc := range []struct {
 		code         int

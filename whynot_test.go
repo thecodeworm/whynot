@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,13 +18,18 @@ import (
 
 var self string
 
+// built is the folder of a program that tests build and share. See windows_test.go.
+var built string
+
 // The test binary doubles as whynot itself, so tests use the real program.
 func TestMain(m *testing.M) {
 	self, _ = os.Executable()
 	if os.Getenv("WHYNOT_TEST_MAIN") == "1" {
 		os.Exit(run(os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	os.RemoveAll(built)
+	os.Exit(code)
 }
 
 type side struct {
@@ -57,9 +64,25 @@ func (b box) write(name, body string) {
 	}
 }
 
+const onWindows = filepath.Separator == '\\'
+
+// needsUnix skips a test on Windows, which does not have what it needs.
+func needsUnix(t testing.TB, what string) {
+	t.Helper()
+	if onWindows {
+		t.Skip("needs " + what)
+	}
+}
+
 func (b box) whynot(s side, args ...string) (string, int) {
 	b.t.Helper()
 	cmd := exec.Command("/bin/sh", append([]string{"-c", s.setup + "\nexec \"$0\" \"$@\"", self}, args...)...)
+	if onWindows {
+		if s.setup != "" || s.tty || has([]string{"record", "cron", "ci", "ssh"}, args[0]) {
+			needsUnix(b.t, "a Unix shell or program to run")
+		}
+		cmd = exec.Command(self, args...)
+	}
 	cmd.Dir = filepath.Join(b.dir, s.cwd)
 	cmd.Env = []string{"WHYNOT_TEST_MAIN=1", "WHYNOT_DIR=" + b.dir + "/store", "HOME=" + b.dir}
 	hasPath := false
@@ -330,10 +353,11 @@ func TestDdmin(t *testing.T) {
 	for i := range all {
 		all[i] = i
 	}
-	for _, want := range [][]int{{0}, {59}, {3, 41}, {1, 2, 58}} {
-		runs := 0
-		got := ddmin(all, func(s []int) bool {
+	search := func(size int, want []int) (runs, repeated int) {
+		tried := map[string]bool{}
+		got := ddmin(all[:size], func(s []int) bool {
 			runs++
+			tried[fmt.Sprint(s)] = true
 			n := 0
 			for _, x := range s {
 				for _, w := range want {
@@ -347,11 +371,35 @@ func TestDdmin(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("got %v, want %v", got, want)
 		}
+		return runs, runs - len(tried)
+	}
+	for _, want := range [][]int{{0}, {59}, {3, 41}, {1, 2, 58}} {
+		runs, repeated := search(60, want)
+		if repeated > 0 {
+			t.Errorf("%v: %d of %d runs were repeats", want, repeated, runs)
+		}
 		t.Log(fmt.Sprint(want), "took", runs, "runs")
+	}
+
+	// Causes in random places, but the same ones every time.
+	random := rand.New(rand.NewPCG(42, 0))
+	for causes := 1; causes <= 3; causes++ {
+		runs, repeated := 0, 0
+		for range 300 {
+			want := random.Perm(40)[:causes]
+			slices.Sort(want)
+			r, again := search(40, want)
+			runs, repeated = runs+r, repeated+again
+		}
+		if repeated > 0 {
+			t.Errorf("with %d of 40 as the cause: %d of %d runs were repeats", causes, repeated, runs)
+		}
+		t.Logf("with %d of 40 as the cause: %.1f runs on average", causes, float64(runs)/300)
 	}
 }
 
 func TestOtherMachine(t *testing.T) {
+	needsUnix(t, "folders without a drive")
 	good := Snapshot{Host: "mac", OS: "darwin", Context: Context{Argv: []string{"x"}, Cwd: "/", Env: map[string]string{"PATH": "/usr/bin", "TZ": "EST", "HOME": "/Users/a"}}}
 	bad := Snapshot{Host: "ci", OS: "linux", Context: Context{Argv: []string{"x"}, Cwd: "/no/such/dir", Env: map[string]string{"PATH": "/no/such/bin", "TZ": "UTC", "HOME": "/home/r"}}}
 	g, b, factors, untested, _ := compare(good, bad, "mac", nil, false)
@@ -422,6 +470,7 @@ func TestPrintedValuesAreSafe(t *testing.T) {
 	if s := clean("a\033[31mb\x07", 50); strings.ContainsAny(s, "\033\x07") {
 		t.Errorf("%q", s)
 	}
+	needsUnix(t, "quotes for a Unix shell")
 	if s := shellQuote("a'b c"); s != `'a'\''b c'` {
 		t.Error(s)
 	}

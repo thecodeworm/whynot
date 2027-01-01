@@ -12,6 +12,7 @@ import (
 // A server that the command starts must not hold up record, and must still be
 // able to write errors after whynot has exited.
 func TestRecordDoesNotWaitForPrograms(t *testing.T) {
+	needsUnix(t, "/bin/sh")
 	t.Parallel()
 	b := newBox(t)
 	log, err := os.Create(b.dir + "/log")
@@ -62,6 +63,7 @@ func TestClueFromTheRecordedError(t *testing.T) {
 // Record runs exec.Cmd.Start; replay can run syscall.Exec in the resource-limit
 // helper. Both must distinguish an absent interpreter from an unusable path.
 func TestBrokenInterpreterExitParity(t *testing.T) {
+	needsUnix(t, "programs that a #! line can name")
 	t.Parallel()
 	for _, test := range []struct {
 		name, interpreter string

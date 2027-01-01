@@ -52,6 +52,13 @@
 runs a command with different mixes of the differences between two places,
 until it finds the smallest set that makes it pass.
 .Pp
+Fish startup-file clues look in
+.Pa ~/.config/fish/conf.d/*.fish
+before
+.Pa ~/.config/fish/config.fish .
+Fish reads those files at startup even in non-interactive shells.
+When multiple files set the same variable, no source is named.
+.Pp
 .Cm cron , ci , ssh
 and
 .Cm explain
@@ -64,6 +71,9 @@ Check a command against cron's setup: a short
 .Ev PATH ,
 .Pa /bin/sh ,
 your home folder, and no terminal.
+For missing Bun, Deno and conda environment folders,
+.Nm
+can point to the shell startup file and line that added them.
 .It Cm ci
 Check it against a clean CI machine: UTC time, only basic programs, and the top
 folder of the Git checkout.
@@ -106,7 +116,7 @@ If
 or
 .Xr nohup 1
 cannot find a program, the clue names it.
-It also adds clues for Python ASCII locale errors and
+It also adds clues for certificate errors, Python ASCII locale errors and
 .Ql setlocale
 warnings, without letting a warning hide a more specific clue.
 For
@@ -124,6 +134,12 @@ Others say when a program needs a screen, or
 .Ev TERM
 is not set.
 The GitHub Action uses this report.
+.Pp
+When a command is not found, the report suggests prefixing a local
+executable with
+.Ql ./ ,
+and explains that aliases and shell functions are only available in the
+interactive shell.
 .It Cm list
 Show recordings, newest first.
 .It Cm clean
@@ -162,6 +178,11 @@ without
 .Fl c ,
 .Dv setup_notes
 includes a warning if the command contains a % and cron treats it as a line break.
+The
+.Cm clue
+string and
+.Cm odd_characters
+list contain hints that whynot has not proven.
 .It Fl -input Ar text
 Type this when the command asks a question.
 Can be given more than once.
@@ -252,3 +273,22 @@ Any other signal that was ignored gets its normal effect back.
 .Pp
 On a Mac, a program that a test run starts in its own session keeps running
 after it.
+.Pp
+On Windows,
+.Cm record , explain , env
+and
+.Cm diff
+work, and
+.Cm cron , ci
+and
+.Cm ssh
+do not yet.
+A test run has no terminal there, so a difference in that is listed, not tested.
+Limits, file permissions, and the errors of cmd and PowerShell are not looked at.
+.Fl c
+runs code with cmd, unless
+.Ev SHELL
+names another shell.
+A folder in
+.Ev WHYNOT_DIR
+is only as private as the one it is in.

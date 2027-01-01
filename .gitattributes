@@ -1,0 +1,2 @@
+# Git for Windows would write CRLF, which shell scripts and gofmt do not take.
+* text=auto eol=lf
