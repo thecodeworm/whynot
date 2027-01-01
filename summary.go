@@ -316,8 +316,8 @@ func setupDiff(there, here Snapshot, output string) string {
 
 	// PATH folders from another computer rarely exist here, so only show a few.
 	var dirs []string
-	have := strings.Split(b.Env["PATH"], ":")
-	for _, d := range strings.Split(g.Env["PATH"], ":") {
+	have := splitPathOf(here.OS, b.Env["PATH"])
+	for _, d := range splitPathOf(there.OS, g.Env["PATH"]) {
 		if d != "" && !has(have, d) && !has(dirs, d) {
 			dirs = append(dirs, d)
 		}

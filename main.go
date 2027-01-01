@@ -16,8 +16,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"golang.org/x/term"
 )
 
 var version = "dev"
@@ -28,6 +26,7 @@ Will it work there? Checks right now, without waiting:
   whynot cron -- ./backup.sh       in cron
   whynot ci -- ./test.sh           on a clean CI machine, like GitHub Actions
   whynot ssh -- ./deploy-check.sh  over ssh, without a terminal
+  whynot sudo -- ./check.sh        simulate sudo variables as your account
 
 It worked here and failed there. Record both, then ask:
   whynot record -- ./backup.sh     run a command and remember how it was run
@@ -45,14 +44,14 @@ Just compare two setups, running nothing:
 
 Use -c for shell code:             whynot cron -c 'source .env && ./run'
 
-explain, cron, ci and ssh run your command many times (often 20 to 50). They
+explain, cron, ci, ssh and sudo run your command many times (often 20 to 50). They
 ask first. Do not use them on something like a deploy.
 
 'whynot help COMMAND' shows more about one command.
 
 Options for record:   -o FILE      save the recording to FILE
 Options for summary:  --clue-file FILE  save just the clue to FILE
-Options for explain, cron, ci and ssh:
+Options for explain, cron, ci, ssh and sudo:
   --yes                do not ask before running
   --list               only list the differences, run nothing
   --json               print the answer as JSON
@@ -96,7 +95,7 @@ func run(args []string) int {
 		return cmdRecord(rest)
 	case "explain":
 		return cmdExplain(rest)
-	case "cron", "ci", "ssh":
+	case "cron", "ci", "ssh", "sudo":
 		return cmdPlace(name, rest)
 	case "env":
 		return cmdEnv(rest)
@@ -188,6 +187,13 @@ account, but with only the startup files that ssh loads, and no terminal.
 .bashrc and .zshrc are mostly not among them. On systems where bash does load
 .bashrc, such as Debian and Ubuntu, whynot says what su would not have.
 It does not connect anywhere. Runs the command many times, and asks first.
+` + runOptions + placeExit,
+	"sudo": `whynot sudo [options] -- COMMAND
+whynot sudo [options] -c 'SHELL CODE'
+
+Imitates sudo variables without calling sudo. Local rules can differ.
+Runs the command many times as your account and asks first. It cannot test
+root permissions. Only use commands that do not elevate privileges.
 ` + runOptions + placeExit,
 	"record": `whynot record [-o FILE] -- COMMAND
 whynot record [-o FILE] -c 'SHELL CODE'
@@ -286,8 +292,6 @@ func cmdRecord(args []string) int {
 	fmt.Fprintf(os.Stderr, "whynot: %s, recorded in %s\n", word, path)
 	return code
 }
-
-var reference = regexp.MustCompile(`"?\$(\w+|\{\w+\})"?`)
 
 type explainFlags struct {
 	yes, list bool
@@ -456,11 +460,17 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 	if good.Host != host && bad.Host != host {
 		return fail("both recordings are from other machines, so this one cannot test them.\nRun explain on one of those machines, or use --list to see the differences")
 	}
+	if (good.OS == "windows") != (bad.OS == "windows") {
+		return fail("one recording is from Windows and the other is not, so no machine can test both. Use --list to see the differences")
+	}
+	if len(x.input) > 0 && !hasTerminals {
+		return fail("--input is typed into a terminal, and a test run has none on Windows yet")
+	}
 	if x.timeout == 0 {
 		x.timeout = max(10*time.Second, 3*time.Duration(max(good.DurationMS, bad.DurationMS))*time.Millisecond)
 	}
 	if !x.yes {
-		if !term.IsTerminal(0) {
+		if !isTerminal(os.Stdin) {
 			return fail("explain runs your command many times. Add --yes if that is safe, or --list to only compare")
 		}
 		// Show all of it. A recording can come from someone else, and the end of
@@ -505,16 +515,19 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 		}
 	}()
 	e := &experiment{ctx: ctx, timeout: x.timeout, maxRuns: x.maxRuns, input: x.input}
-	if term.IsTerminal(2) && os.Getenv("TERM") != "dumb" {
+	if isTerminal(os.Stderr) && os.Getenv("TERM") != "dumb" && readsEscapes(os.Stderr) {
 		e.progress = func(n int) { fmt.Fprintf(os.Stderr, "\rtest run %d...", n) }
 	}
 	rep := explain(e, good, bad, host, now)
 	rep.Cut, rep.About = x.cut, x.about
+	if none := [3]bool{}; !hasTerminals && rep.Status != "found" && good.Context.TTY == bad.Context.TTY && good.Context.TTY != none {
+		rep.About = append(rep.About, "both were recorded in a terminal, and a test run has none on Windows yet. If the command needs one, that can be why.")
+	}
 	if e.progress != nil {
 		fmt.Fprint(os.Stderr, "\r\033[K")
 	}
 	if x.json {
-		printJSON(rep.answer())
+		printJSON(rep.answer(bad.ExitCode, bad.Stderr))
 	} else {
 		p.report(rep, bad.ExitCode, bad.Stderr)
 		p.about(rep.About)
@@ -572,22 +585,22 @@ func alsoRuns(now map[string]string, setups ...Context) []string {
 			}
 			switch {
 			case k == "PATH":
-				for _, d := range strings.Split(v, ":") {
+				for _, d := range splitPath(v) {
 					if st, err := os.Stat(d); d != "" && filepath.IsAbs(d) && (err != nil || !st.IsDir()) {
 						continue // nothing can run from there
 					}
-					if !has(strings.Split(now[k], ":"), d) {
+					if !has(splitPath(now[k]), d) {
 						add("programs from the folder " + shellQuote(orDot(d)))
 					}
 				}
-			case runsCode.MatchString(k), k == "SHELL" && !usualShell(v):
+			case canRunCode(k), k == "SHELL" && !usualShell(v):
 				if secret[k] {
 					v = "(hidden)"
 				}
 				add(k + "=" + strings.ReplaceAll(v, "\n", " "))
 			}
 		}
-		if c.Cwd != cwd && c.Script == "" && strings.Contains(c.Argv[0], "/") && !filepath.IsAbs(c.Argv[0]) {
+		if c.Cwd != cwd && c.Script == "" && strings.ContainsAny(c.Argv[0], separators) && !filepath.IsAbs(c.Argv[0]) {
 			add("the command is started in " + shellQuote(c.Cwd))
 		}
 	}

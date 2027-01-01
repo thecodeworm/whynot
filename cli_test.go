@@ -79,6 +79,23 @@ func TestJSON(t *testing.T) {
 	if strings.Contains(out, "hunter2") {
 		t.Error("secret printed")
 	}
+	if a.Clue != "" || a.OddCharacters == nil || len(a.OddCharacters) != 0 {
+		t.Errorf("expected no hints: %s", out)
+	}
+
+	b.write("missing.sh", "#!/bin/sh\necho –l > logs/out.txt\n")
+	out, code = b.whynot(side{}, "cron", "--yes", "--json", "--", "./missing.sh")
+	var missing jsonAnswer
+	if err := json.Unmarshal([]byte(out), &missing); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if code != 3 || !strings.Contains(missing.Clue, "no folder `logs`") || len(missing.Causes) != 0 {
+		t.Errorf("expected an unproven clue: %s", out)
+	}
+	if odd := missing.OddCharacters; len(odd) != 1 || !strings.Contains(odd[0], "line 2 has a long dash") {
+		t.Errorf("expected a long dash warning: %s", out)
+	}
+
 	b.whynot(side{}, "record", "--", "true")
 	out, _ = b.whynot(side{}, "list", "--json")
 	var l []jsonRecording
@@ -166,6 +183,7 @@ func TestCompletionCommand(t *testing.T) {
 }
 
 func TestCompletionsParse(t *testing.T) {
+	needsUnix(t, "the shells these are for")
 	for _, sh := range []string{"bash", "zsh", "fish"} {
 		path, err := exec.LookPath(sh)
 		if err != nil {
@@ -182,7 +200,7 @@ func TestCompletionsParse(t *testing.T) {
 
 func TestFishOffersEveryOption(t *testing.T) {
 	for _, w := range []string{
-		`from cron ci ssh record" -s c -x -d "`, `from record env" -s o -r -d "`, `from summary" -l setup -r -d "`,
+		`from cron ci ssh sudo record" -s c -x -d "`, `from record env" -s o -r -d "`, `from summary" -l setup -r -d "`,
 		`from summary" -l exit -x -d "`, `from help" -f -a "` + commandWords + `"`,
 	} {
 		if !strings.Contains(completions["fish"], w) {
@@ -204,6 +222,7 @@ func TestFishOffersEveryOption(t *testing.T) {
 
 // After -- comes the command, and its options are its own.
 func TestBashCompletionStopsAtTheCommand(t *testing.T) {
+	needsUnix(t, "bash")
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash is not installed")

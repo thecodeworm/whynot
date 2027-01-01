@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -182,6 +183,9 @@ func startupEnv(shell string, c Context) map[string]string {
 }
 
 func cmdPlace(place string, args []string) int {
+	if runtime.GOOS == "windows" {
+		return fail("%s does not work on Windows yet. Use record where the command works and where it fails, and then explain", place)
+	}
 	fs := newFlags(place)
 	var x explainFlags
 	x.add(fs)
@@ -219,6 +223,15 @@ func cmdPlace(place string, args []string) int {
 		bad.Place = "cron"
 	case "ci":
 		bad.Context, bad.Place = ciContext(good.Context), "clean-ci"
+	case "sudo":
+		if !x.list && (os.Getuid() == 0 || os.Geteuid() == 0) {
+			return fail("cannot test sudo as root. Use a regular account or --list")
+		}
+		if !x.list && filepath.Base(fs.Arg(0)) == "sudo" {
+			return fail("give the command without sudo")
+		}
+		bad.Context, about = sudoContext(good.Context, here)
+		bad.Place = "sudo"
 	case "ssh":
 		bad.Context, about = sshContext(good.Context, here)
 		bad.Place = "ssh"
@@ -286,4 +299,32 @@ func cmdDiff(args []string) int {
 	_, _, factors, untested, unchecked := compare(first, second, host, nil, true)
 	newPrinter(os.Stdout).list(names, factors, untested, unchecked)
 	return 0
+}
+
+// sudoContext models plain sudo without reading sudoers or invoking sudo.
+// Leave unknown settings unchanged so they cannot become a guessed cause.
+func sudoContext(c Context, s system) (Context, []string) {
+	n := c.clone()
+	n.Env = map[string]string{"USER": "root", "LOGNAME": "root"}
+	for _, k := range []string{"PATH", "HOME", "TERM", "LANG", "LC_ALL", "LC_CTYPE", "DISPLAY"} {
+		if v, ok := c.Env[k]; ok {
+			n.Env[k] = v
+		}
+	}
+	for _, k := range []string{"SUDO_COMMAND", "SUDO_USER", "SUDO_UID", "SUDO_GID"} {
+		n.Env[k] = "<placeholder>"
+	}
+	const path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	policy := "HOME and PATH are unknown on this system, so both are unchanged."
+	switch {
+	case s.goos == "darwin":
+		policy = "Assuming macOS keeps HOME. PATH is unknown, so it is unchanged."
+	case s.is("fedora"):
+		n.Env["HOME"], n.Env["PATH"] = "/root", path+":/var/lib/snapd/snap/bin"
+		policy = "Assuming Fedora 41 secure_path and HOME=/root."
+	case s.is("debian"):
+		n.Env["HOME"], n.Env["PATH"] = "/root", path
+		policy = "Assuming Debian 12 secure_path and HOME=/root."
+	}
+	return n, []string{policy, "Assuming env_reset with a small set of kept variables and placeholders for SUDO_*. Local sudo rules can differ.", "Only the environment is simulated. The command runs as your account and cannot test root permissions."}
 }

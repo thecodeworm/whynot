@@ -5,20 +5,18 @@ a minor version may change how commands behave.
 
 ## Unreleased
 
-### Fixed
-- A long error line from your command, such as one that starts with a very long
-  path, is now shortened in the middle, so the reason at its end still shows
-  (by @anubrat1606, #156).
-- Recording and replay agree on exit 126 when a script interpreter path
-  runs through a regular file or a symlink loop. A missing interpreter
-  still reports 127 (#161).
-- `diff` and `--list` now show differences in host name, operating system
-  and processor (#98).
-- `whynot cron --json` includes the warning about `%` in `setup_notes` when
-  you pass a command directly. BusyBox cron has no such warning.
-  Fixed by Muhammad Usama (@MUHAMMADUSAMA64874) in #100.
-
 ### Added
+- `whynot sudo` checks how a command copes with the variables that sudo changes, without
+  calling sudo or changing accounts (by @priyanshusharan-cmd).
+- A clue for certificate errors from curl, Go and Python, with a separate one for an
+  expired certificate. It never suggests switching the check off (by @riju-talk).
+- JSON reports include an unproven `clue` and a list of `odd_characters` in the script
+  (by @raunaksahahere).
+- When a command is not found here either, the report suggests `./` for a program in
+  this folder, or says that only your own shell knows an alias or a function
+  (by @sankariganesh).
+- Startup file and line hints for Bun, Deno and conda environment folders that are
+  missing from PATH (by @piyushkumarr16).
 - A clue that names the variable when a shell says it is not set, for bash,
   dash, zsh and BusyBox messages (#102).
 - A clue when a program may be damaged or built for another processor or
@@ -32,12 +30,37 @@ a minor version may change how commands behave.
   when `TERM` is not set (by @SamsonEnochRepos).
 - The GitHub Action exposes `exit-code` and `clue` for later steps.
   `whynot summary --clue-file FILE` also saves the clue separately (by @sam2900).
+- `record`, `explain`, `env` and `diff` work on Windows, also for batch files. Test
+  runs have no terminal there, and `cron`, `ci`, `ssh` and `sudo` do not work yet (by @Kukzze).
 - Clues for Python `UnicodeEncodeError: 'ascii' codec` errors and shell
   `setlocale` warnings, leading with `LC_ALL` updates or unsetting `LC_ALL`
   and keeping warnings from hiding more specific clues such as a missing
   program. Thanks to Rishi Yadav (@Rishi9105), in #142.
 
+### Changed
+- whynot runs your command fewer times when two or more differences cause a failure
+  together. It no longer tests the same mix of differences twice (by @Kukzze).
+
 ### Fixed
+- A long error line from your command, such as one that starts with a very long path,
+  is now shortened in the middle, so the reason at its end still shows
+  (by @anubrat1606, #156).
+- A program on a disk mounted with `noexec` no longer gets the advice to use
+  `chmod`. The clue names the disk instead (by @SamsonEnochRepos).
+- `diff` and `--list` now say when PATH has the same folders in a different order, or
+  lists one a different number of times (by @jay23606, #97).
+- A command that sudo runs is no longer treated as one over ssh, and gets fixes that
+  fit sudo (by @s1reyash, #99).
+- Startup file clues for fish also look in `conf.d`, and no longer say that only a
+  terminal loads fish's files (by @kushagraks-io).
+- Recording and replay agree on exit 126 when a script interpreter path
+  runs through a regular file or a symlink loop. A missing interpreter
+  still reports 127 (#161).
+- `diff` and `--list` now show differences in host name, operating system
+  and processor (#98).
+- `whynot cron --json` includes the warning about `%` in `setup_notes` when
+  you pass a command directly. BusyBox cron has no such warning.
+  Fixed by Muhammad Usama (@MUHAMMADUSAMA64874) in #100.
 - Shell values with octal escapes now round-trip when the escaped byte is
   followed by a digit (by @Aditya-ha11).
 - Shell values beginning with `=` are quoted safely for Zsh.

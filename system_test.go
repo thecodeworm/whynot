@@ -36,6 +36,7 @@ const (
 )
 
 func TestKindsOfCron(t *testing.T) {
+	needsUnix(t, "links that anyone may make")
 	const long, short = "/usr/bin:/bin:/usr/sbin:/sbin", "/usr/bin:/bin"
 	for name, c := range map[string]struct {
 		files map[string]string
@@ -90,6 +91,7 @@ func TestDebianCron(t *testing.T) {
 }
 
 func TestBusyBoxCron(t *testing.T) {
+	needsUnix(t, "links that anyone may make")
 	files := map[string]string{"etc/os-release": alpineRelease, "usr/sbin/crond": "-> /bin/busybox", "proc/1/comm": "sh\n"}
 	here := Context{Cwd: "/", Env: map[string]string{"HOME": "/root", "MY_VAR": "yes"}}
 	got, notes := cronContext(here, fakeSystem(t, files))
@@ -171,6 +173,7 @@ func TestUmaskOfALogin(t *testing.T) {
 
 // Debian and Fedora build bash to read .bashrc for a command over ssh.
 func TestSSHLoadsBashrc(t *testing.T) {
+	needsUnix(t, "bash")
 	t.Parallel()
 	b := newBox(t)
 	b.write(".bashrc", "export FROMRC=1\n")
@@ -195,6 +198,7 @@ func TestSSHLoadsBashrc(t *testing.T) {
 }
 
 func TestRecordWithoutPath(t *testing.T) {
+	needsUnix(t, "ls")
 	t.Parallel()
 	b := newBox(t)
 	run := func(env []string, args ...string) (string, int) {

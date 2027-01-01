@@ -61,6 +61,7 @@ jobs:
         if: matrix.os != 'ubuntu-24.04-arm'
         run: |
           go vet ./...
+          GOOS=windows go vet ./...
           go test -count=1 -v ./...
       - run: go build -o "$RUNNER_TEMP/whynot" .
 
@@ -170,6 +171,20 @@ jobs:
             ${{ steps.setup.outcome }}
         run: test "$OUTCOMES" = "failure failure failure failure"
 
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      # Tests that need a Unix shell are skipped, and say so.
+      - run: go test -count=1 -v ./...
+
+  # The action itself does not run on Windows, and has to say so.
   windows:
     if: github.event_name == 'pull_request'
     runs-on: windows-latest
