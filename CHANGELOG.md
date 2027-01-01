@@ -6,6 +6,8 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Added
+- Unknown commands now suggest a close command name without running it
+  (by @abarnaanbazhagan2727, #68).
 - A clue when a server cannot be reached: a name that could not be looked up, or a
   port where nothing listens (by @cxi09l, #103).
 - A clue when a script is there, but the program on its `#!` line is not
