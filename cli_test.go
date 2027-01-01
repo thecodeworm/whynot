@@ -68,7 +68,7 @@ func TestJSON(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.write("job.sh", "#!/bin/sh\n[ -n \"$API_TOKEN\" ] || { echo 'no token' >&2; exit 4; }\n")
-	out, code := b.whynot(side{env: []string{"API_TOKEN=hunter2hunter2"}}, "cron", "--yes", "--json", "--", "./job.sh")
+	out, code := b.whynot(side{env: []string{"API_TOKEN=synthetic-unit-test-fixture-not-a-real-secret"}}, "cron", "--yes", "--json", "--", "./job.sh")
 	var a jsonAnswer
 	if err := json.Unmarshal([]byte(out), &a); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -76,7 +76,7 @@ func TestJSON(t *testing.T) {
 	if code != 1 || a.Status != "found" || a.ExitCode != 4 || len(a.Causes) != 1 || a.Causes[0].Name != "API_TOKEN" || a.Causes[0].Fails != nil {
 		t.Errorf("exit %d\n%s", code, out)
 	}
-	if strings.Contains(out, "hunter2") {
+	if strings.Contains(out, "synthetic-unit-test-fixture-not-a-real-secret") {
 		t.Error("secret printed")
 	}
 	if a.Clue != "" || a.OddCharacters == nil || len(a.OddCharacters) != 0 {
@@ -110,7 +110,7 @@ func TestCronListJSON(t *testing.T) {
 	b.write("job.sh", "#!/bin/sh\ntouch ran\n")
 
 	out, code := b.whynot(
-		side{env: []string{"API_TOKEN=hunter2hunter2", "REGION=eu"}},
+		side{env: []string{"API_TOKEN=synthetic-unit-test-fixture-not-a-real-secret", "REGION=eu"}},
 		"cron", "--list", "--json", "--", "./job.sh",
 	)
 	if code != 0 {
@@ -138,7 +138,7 @@ func TestCronListJSON(t *testing.T) {
 	if token == nil || token.Works == nil || *token.Works != "(hidden)" {
 		t.Errorf("API_TOKEN was not hidden\n%s", out)
 	}
-	if strings.Contains(out, "hunter2") {
+	if strings.Contains(out, "synthetic-unit-test-fixture-not-a-real-secret") {
 		t.Error("secret printed")
 	}
 	if got.Untested == nil || len(got.Untested) != 0 {
@@ -201,7 +201,7 @@ func TestCompletionsParse(t *testing.T) {
 func TestFishOffersEveryOption(t *testing.T) {
 	for _, w := range []string{
 		`from cron ci ssh sudo record" -s c -x -d "`, `from record env" -s o -r -d "`, `from summary" -l setup -r -d "`,
-		`from summary" -l exit -x -d "`, `from help" -f -a "` + commandWords + `"`,
+		`from summary" -l exit -x -d "`, `from cron ci ssh sudo explain diff list" -l json -d "`, `from help" -f -a "` + commandWords + `"`,
 	} {
 		if !strings.Contains(completions["fish"], w) {
 			t.Errorf("missing %s", w)
@@ -211,7 +211,7 @@ func TestFishOffersEveryOption(t *testing.T) {
 	if err != nil {
 		t.Skip("fish is not installed")
 	}
-	for line, want := range map[string]string{"whynot record -": "-c", "whynot env -": "-o", "whynot summary --": "--setup", "whynot help ": "explain"} {
+	for line, want := range map[string]string{"whynot record -": "-c", "whynot env -": "-o", "whynot summary --": "--setup", "whynot help ": "explain", "whynot diff --": "--json"} {
 		cmd := exec.Command(fish, "--no-config", "-c", completions["fish"]+"\ncomplete -C '"+line+"'")
 		cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains("\n"+string(out), "\n"+want) {
@@ -228,7 +228,7 @@ func TestBashCompletionStopsAtTheCommand(t *testing.T) {
 		t.Skip("bash is not installed")
 	}
 	for words, want := range map[string]string{
-		"whynot cron --": "--yes", "whynot cron --yes --l": "--list", "whynot cron -- ./job.sh --": "", "whynot record -- -": "",
+		"whynot cron --": "--yes", "whynot cron --yes --l": "--list", "whynot diff --j": "--json", "whynot cron -- ./job.sh --": "", "whynot record -- -": "",
 	} {
 		code := completions["bash"] + "\nCOMP_WORDS=(" + words + "); COMP_CWORD=$((${#COMP_WORDS[@]} - 1)); _whynot; echo \"${COMPREPLY[*]}\""
 		out, err := exec.Command(bash, "--norc", "-c", code).CombinedOutput()
@@ -246,6 +246,7 @@ func TestZshCompletionStopsAtTheCommand(t *testing.T) {
 	for words, want := range map[string]string{
 		"whynot cron --":              "--yes",
 		"whynot explain --":           "--yes",
+		"whynot diff --":              "--json",
 		"whynot cron -- ./job --":     "files\n",
 		"whynot record -- git add --": "files\n",
 	} {

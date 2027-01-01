@@ -116,6 +116,11 @@ whynot diff ci.json              # here
 Both `diff` and `--list` show a `machine` line when the host name, operating
 system or processor differs.
 
+Use `whynot diff --json ci.json` for a script, or `whynot diff --json first.json second.json`
+to compare two saved setups. Each item in `differences` gives `kind`, `name`, `first`
+and `second` in the text report's order. An unset value is `null`, secrets are
+hidden, and no differences gives `[]`.
+
 Or put `whynot env` at the top of a CI job to print its setup, with secrets hidden.
 
 **The command asks a question?** Nobody can answer it in cron or CI, and whynot

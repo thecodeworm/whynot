@@ -36,6 +36,7 @@ It worked here and failed there. Record both, then ask:
 Just compare two setups, running nothing:
   whynot env -o ci.json            save this setup (folder, variables, and more)
   whynot diff ci.json              compare a saved setup with this shell
+  whynot diff --json ci.json       print the differences as JSON
   whynot summary log.txt           Markdown about a failure, for GitHub Actions
 
   whynot list                      show recordings
@@ -213,10 +214,12 @@ Exit codes: 0 cause found, 2 wrong usage, 3 no clear answer`,
 
 Prints this setup: folder, time zone, terminal, limits and variables. Secrets
 are hidden. Handy at the top of a CI job. -o saves it for 'whynot diff'.`,
-	"diff": `whynot diff SAVED
-whynot diff SAVED SAVED
+	"diff": `whynot diff [--json] SAVED
+whynot diff [--json] SAVED SAVED
 
-Compares a saved setup with this shell, or two with each other. Runs nothing.`,
+Compares a saved setup with this shell, or two with each other. Runs nothing.
+--json prints each difference with first and second values in the same order.
+Secrets are hidden.`,
 	"summary": `whynot summary [--setup SAVED] [--exit N] [--clue-file FILE] OUTPUT
 
 Writes a Markdown report about a command that just failed here, from a file

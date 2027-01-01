@@ -8,6 +8,8 @@ a minor version may change how commands behave.
 ### Added
 - `whynot sudo` checks how a command copes with the variables that sudo changes, without
   calling sudo or changing accounts (by @priyanshusharan-cmd).
+- `whynot diff --json` prints setup differences with `first` and `second` values,
+  keeping secrets hidden (by @jasonjose007).
 - A clue for certificate errors from curl, Go and Python, with a separate one for an
   expired certificate. It never suggests switching the check off (by @riju-talk).
 - JSON reports include an unproven `clue` and a list of `odd_characters` in the script

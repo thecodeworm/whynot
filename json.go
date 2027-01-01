@@ -19,6 +19,21 @@ type jsonDifference struct {
 	Fails *string `json:"fails"`
 }
 
+// diff compares two setups without deciding which works.
+type jsonSetupDifference struct {
+	Kind   string  `json:"kind"`
+	Name   string  `json:"name"`
+	First  *string `json:"first"` // null means not set
+	Second *string `json:"second"`
+}
+
+type jsonSetupDiff struct {
+	Differences []jsonSetupDifference `json:"differences"`
+	Untested    []string              `json:"untested"`
+	Hidden      []string              `json:"hidden"`
+	About       []string              `json:"setup_notes"`
+}
+
 type jsonCause struct {
 	jsonDifference
 	Message string `json:"message"`
@@ -108,6 +123,15 @@ func differences(fs []Factor, untested, hidden []string) jsonDifferences {
 	d := jsonDifferences{Differences: []jsonDifference{}, Untested: list(untested), Hidden: list(hidden), About: []string{}}
 	for _, f := range fs {
 		d.Differences = append(d.Differences, f.json())
+	}
+	return d
+}
+
+func setupDifferences(fs []Factor, untested, hidden []string) jsonSetupDiff {
+	d := jsonSetupDiff{Differences: []jsonSetupDifference{}, Untested: list(untested), Hidden: list(hidden), About: []string{}}
+	for _, f := range fs {
+		v := f.json() // use the same secret handling as the other JSON reports
+		d.Differences = append(d.Differences, jsonSetupDifference{v.Kind, v.Name, v.Works, v.Fails})
 	}
 	return d
 }
