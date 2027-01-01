@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -85,6 +87,73 @@ func TestSummaryHidesSecrets(t *testing.T) {
 	// The start of a key can be cut off.
 	if got := outputTail("MIIEowIBAAKCAQ\n-----END RSA PRIVATE KEY-----\ndone\n", nil); strings.Contains(strings.Join(got, " "), "MIIE") {
 		t.Errorf("%q", got)
+	}
+}
+
+type cutCase struct{ name, text, want string }
+
+// cutCases are texts for something that keeps only the last limit bytes, and
+// what has to be left of them.
+func cutCases(limit int) []cutCase {
+	token := "ghp_" + "0123456789abcdefghijklmnopqrstuvwxyz"
+	full := "the first line\n" + strings.Repeat(".", limit-len("the first line\n"))
+	long := strings.Repeat(token, limit/len(token)+1)
+	cases := []cutCase{
+		{"smaller than the limit", "the first line\nthe last line", "the first line\nthe last line"},
+		{"as big as the limit", full, full},
+		{"one line longer than the limit", long, ""},
+		{"a line longer than the limit, then another", long + "\nthe last line\n", "the last line\n"},
+	}
+	for _, n := range []int{1, len(token) / 2, len(token) - 1} {
+		half := token[n:] + " was refused\n" // what the cut leaves of the line
+		whole := "the first whole line\n"
+		whole += strings.Repeat(".", limit-len(half)-len(whole))
+		cases = append(cases, cutCase{fmt.Sprintf("cut after %d bytes of a token", n),
+			"an earlier line\nlogin with " + token[:n] + half + whole, whole})
+	}
+	return cases
+}
+
+// opening is enough of a long text for an error message.
+func opening(s string) string { return s[:min(len(s), 60)] }
+
+// Half a token does not look like one, so nothing would hide it.
+func TestReadEndNeverShowsHalfASecret(t *testing.T) {
+	t.Parallel()
+	for _, tc := range cutCases(outputBytes) {
+		t.Run(tc.name, func(t *testing.T) {
+			log := t.TempDir() + "/log.txt"
+			if err := os.WriteFile(log, []byte(tc.text), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readEnd(log, outputBytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Errorf("got %d bytes that start with %q, want %d that start with %q", len(got), opening(got), len(tc.want), opening(tc.want))
+			}
+		})
+	}
+}
+
+// The same for the errors that record keeps, which arrive in pieces.
+func TestTailNeverShowsHalfASecret(t *testing.T) {
+	t.Parallel()
+	for _, tc := range cutCases(tailSize) {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, size := range []int{7, 1000, tailSize - 1, tailSize + 1} {
+				var end tail
+				// The struct hides WriteTo, which would write it all at once.
+				from := struct{ io.Reader }{strings.NewReader(tc.text)}
+				if _, err := io.CopyBuffer(&end, from, make([]byte, size)); err != nil {
+					t.Fatal(err)
+				}
+				if got := end.String(); got != tc.want {
+					t.Errorf("in pieces of %d: got %d bytes that start with %q, want %d that start with %q", size, len(got), opening(got), len(tc.want), opening(tc.want))
+				}
+			}
+		})
 	}
 }
 
