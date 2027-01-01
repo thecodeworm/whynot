@@ -20,6 +20,7 @@ var completions = map[string]string{
       explain) words="` + runWords + ` --help" ;;
       record) words="-o -c --help" ;;
       env) words="-o --help" ;;
+      clean) words="--older-than --help" ;;
       summary) words="--setup --exit --clue-file --help" ;;
       diff|list) words="--json --help" ;;
       completion) words="bash zsh fish" ;;
@@ -45,6 +46,7 @@ _whynot() {
       explain) words_=(` + runWords + ` --help) ;;
       record) words_=(-o -c --help) ;;
       env) words_=(-o --help) ;;
+      clean) words_=(--older-than --help) ;;
       summary) words_=(--setup --exit --clue-file --help) ;;
       diff|list) words_=(--json --help) ;;
       completion) words_=(bash zsh fish) ;;
@@ -69,6 +71,7 @@ complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l 
 complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l max-runs -x -d "Most runs to try"
 complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo record" -s c -x -d "Shell code to run"
 complete -c whynot -n "__fish_seen_subcommand_from record env" -s o -r -d "File to save to"
+complete -c whynot -n "__fish_seen_subcommand_from clean" -l older-than -x -d "Only older recordings"
 complete -c whynot -n "__fish_seen_subcommand_from summary" -l setup -r -d "Setup saved where it works"
 complete -c whynot -n "__fish_seen_subcommand_from summary" -l exit -x -d "Exit code to report"
 complete -c whynot -n "__fish_seen_subcommand_from summary" -l clue-file -r -d "File to save the clue to"

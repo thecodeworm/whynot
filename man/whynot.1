@@ -162,7 +162,14 @@ interactive shell.
 .It Cm list
 Show recordings, newest first.
 .It Cm clean
+.Op Fl -older-than Ar age
+.Pp
 Delete all recordings, also damaged ones.
+With
+.Fl -older-than ,
+delete only recordings made longer ago than
+.Ar age ,
+such as 7d, 36h or 90m, and keep damaged ones.
 .It Cm completion
 Print tab completion for a shell.
 .It Cm help

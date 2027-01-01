@@ -7,12 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -40,7 +42,7 @@ Just compare two setups, running nothing:
   whynot summary log.txt           Markdown about a failure, for GitHub Actions
 
   whynot list                      show recordings
-  whynot clean                     delete all recordings
+  whynot clean                     delete all recordings, or --older-than 7d
   whynot completion zsh            tab completion (bash, zsh or fish)
 
 Use -c for shell code:             whynot cron -c 'source .env && ./run'
@@ -125,12 +127,12 @@ func run(args []string) int {
 		fmt.Print(usage)
 		return 0
 	}
-	// The rest take no arguments. Refuse any, so a typo never deletes something.
+	if name == "clean" {
+		return cmdClean(rest)
+	}
+	// The rest take no arguments. Refuse any, so a typo is not ignored.
 	if len(rest) > 0 {
 		return fail("%s takes no arguments, but got %q", name, rest[0])
-	}
-	if name == "clean" {
-		return cmdClean()
 	}
 	fmt.Println("whynot", buildVersion())
 	return 0
@@ -300,9 +302,12 @@ The GitHub Action uses it.`,
 	"list": `whynot list [--json]
 
 Shows recordings, newest first.`,
-	"clean": `whynot clean
+	"clean": `whynot clean [--older-than AGE]
 
-Deletes every recording in ~/.whynot, also damaged ones.`,
+Deletes every recording in ~/.whynot, also damaged ones.
+
+  --older-than 7d   delete only recordings made more than this long ago,
+                    such as 7d, 36h or 90m. Damaged ones are kept.`,
 	"completion": `whynot completion bash|zsh|fish
 
 Prints tab completion for your shell. For example, in ~/.zshrc after compinit:
@@ -721,7 +726,41 @@ func cmdList(args []string) int {
 	return 0
 }
 
-func cmdClean() int {
+// parseAge reads a duration such as 36h, or a number of days such as 7d.
+func parseAge(s string) (time.Duration, error) {
+	var age time.Duration
+	var err error
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		var n uint64
+		const day = 24 * time.Hour
+		n, err = strconv.ParseUint(days, 10, 64)
+		if err == nil && n <= uint64(math.MaxInt64/day) {
+			age = time.Duration(n) * day
+		}
+	} else {
+		age, err = time.ParseDuration(s)
+	}
+	if err != nil || age <= 0 {
+		return 0, fmt.Errorf("invalid value %q for option --older-than: use an age such as 7d or 36h", s)
+	}
+	return age, nil
+}
+
+func cmdClean(args []string) int {
+	// A typo must never delete something, so everything is checked first.
+	var age time.Duration
+	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.Func("older-than", "", func(s string) (err error) {
+		age, err = parseAge(s)
+		return err
+	})
+	if err := fs.Parse(args); err != nil {
+		return flagFail(fs, err)
+	}
+	if fs.NArg() > 0 {
+		return fail("clean takes no arguments, but got %q", fs.Arg(0))
+	}
 	d, err := storeDir()
 	if err != nil {
 		return fail("%v", err)
@@ -730,10 +769,18 @@ func cmdClean() int {
 	for _, f := range recordings(d) {
 		// Only delete files that really are recordings, or that have a name only
 		// whynot gives. One that is damaged can still hold something private.
-		_, err := loadFile(f)
-		if (err == nil || ownName(filepath.Base(f))) && os.Remove(f) == nil {
+		s, err := loadFile(f)
+		remove := err == nil || ownName(filepath.Base(f))
+		if age > 0 { // only one that says when it was made can be old
+			remove = err == nil && !s.Time.IsZero() && time.Since(s.Time) > age
+		}
+		if remove && os.Remove(f) == nil {
 			n++
 		}
+	}
+	if age > 0 {
+		fmt.Printf("Deleted %d recordings.\n", n)
+		return 0
 	}
 	halves, _ := os.ReadDir(d)
 	for _, e := range halves { // left when whynot was stopped while saving

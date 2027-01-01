@@ -326,7 +326,8 @@ before you share it, and only run `explain` on recordings you trust, because it
 runs the command inside them.
 
 Recordings stay in `~/.whynot`, readable only by you. `whynot clean` deletes
-them. Nothing is ever sent anywhere. If you set `WHYNOT_DIR`, give whynot a
+them, and `whynot clean --older-than 7d` only those made more than seven days
+ago. Nothing is ever sent anywhere. If you set `WHYNOT_DIR`, give whynot a
 folder of its own: it makes that folder private, and leaves out recordings that
 belong to another account.
 
