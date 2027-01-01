@@ -5,6 +5,10 @@ a minor version may change how commands behave.
 
 ## Unreleased
 
+### Added
+
+- `whynot show NAME` prints one saved recording without running its command.
+
 ### Fixed
 - Recording and replay agree on exit 126 when a script interpreter path
   runs through a regular file or a symlink loop. A missing interpreter

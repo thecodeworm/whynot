@@ -356,3 +356,57 @@ func TestExplainMissingRecording(t *testing.T) {
 		})
 	}
 }
+
+func TestShowRecording(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.whynot(side{env: []string{"API_TOKEN=hunter2", "VISIBLE=ok"}}, "record", "--", "sh", "-c", `echo x >> count; echo "$API_TOKEN" >&2; echo final >&2; exit 7`)
+	list, _ := b.whynot(side{}, "list")
+	if len(strings.Fields(list)) == 0 {
+		t.Fatal("missing recording")
+	}
+	id := strings.Fields(list)[0]
+	out, code := b.whynot(side{}, "show", id)
+	for _, want := range []string{"Command:", "Exit code: 7", "final", "VISIBLE=ok", "API_TOKEN=(hidden)"} {
+		if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "hunter2") {
+			t.Fatalf("want %q in exit %d: %s", want, code, out)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(b.dir, "count"))
+	if err != nil || string(data) != "x\n" {
+		t.Fatalf("command should only run once: %q %v", data, err)
+	}
+	for _, args := range [][]string{{"show"}, {"show", id, id}, {"show", "missing"}, {"show", "--json", id}} {
+		if out, code := b.whynot(side{}, args...); code != 2 || strings.Contains(out, "VISIBLE=ok") {
+			t.Errorf("%v exit %d: %s", args, code, out)
+		}
+	}
+}
+
+func TestShowSetupFile(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	if out, code := b.whynot(side{env: []string{"VISIBLE=yes", "API_TOKEN=hunter2"}}, "env", "-o", "setup.json"); code != 0 {
+		t.Fatalf("env: %s", out)
+	}
+	out, code := b.whynot(side{}, "show", "setup.json")
+	if code != 0 || !strings.Contains(out, "Setup only") || !strings.Contains(out, "VISIBLE=yes") || strings.Contains(out, "hunter2") || strings.Contains(out, "Exit code:") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+}
+
+func TestShowCleansImportedRecording(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	const esc = "\x1b[2J"
+	s := Snapshot{Version: 1, Host: esc + "machine", Place: esc + "cron", Stderr: esc + "last problem", Context: Context{Argv: []string{"faketool", esc + "argument"}, Cwd: esc + "here", Env: map[string]string{"API_TOKEN": "hunter2", "VISIBLE": esc + "printed"}}}
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.write("import.json", string(data))
+	out, code := b.whynot(side{}, "show", "import.json")
+	if code != 0 || strings.ContainsAny(out, "\x1b\r") || strings.Contains(out, "hunter2") || !strings.Contains(out, "API_TOKEN=(hidden)") || !strings.Contains(out, "last problem") {
+		t.Fatalf("exit %d: %q", code, out)
+	}
+}

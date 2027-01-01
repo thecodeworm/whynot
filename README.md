@@ -118,6 +118,13 @@ is a normal character.)
 **Recipes:** ready-made lines for a crontab, a systemd service and a Git hook
 are in [docs/recipes.md](docs/recipes.md).
 
+## Inspect a recording
+
+Use `whynot list` to find the name, then `whynot show NAME` to read the
+saved command, time, place, exit code, last five error lines and setup.
+It never runs the command. The name is required so the latest recording
+is never displayed by accident. Check the setup before sharing it.
+
 ## In GitHub Actions
 
 Run a command through whynot:

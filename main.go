@@ -40,6 +40,7 @@ Just compare two setups, running nothing:
   whynot summary log.txt           Markdown about a failure, for GitHub Actions
 
   whynot list                      show recordings
+  whynot show NAME                 inspect one recording without running it
   whynot clean                     delete all recordings
   whynot completion zsh            tab completion (bash, zsh or fish)
 
@@ -104,6 +105,8 @@ func run(args []string) int {
 		return cmdDiff(rest)
 	case "summary":
 		return cmdSummary(rest)
+	case "show":
+		return cmdShow(rest)
 	case "list":
 		return cmdList(rest)
 	case "completion":
@@ -218,6 +221,10 @@ with its output. Runs nothing. Anything it says about the cause is a clue,
 not proven. --setup compares this shell with one saved by 'whynot env -o'.
 --clue-file writes just the clue to FILE, leaving it empty if there is none.
 The GitHub Action uses it.`,
+	"show": `whynot show NAME
+
+Prints the command, time, place, result and setup saved in one recording.
+Use whynot list to find its name. Nothing runs.`,
 	"list": `whynot list [--json]
 
 Shows recordings, newest first.`,
@@ -604,6 +611,40 @@ func orDot(dir string) string {
 func usualShell(path string) bool {
 	return has([]string{"/bin", "/usr/bin", "/usr/local/bin", "/opt/homebrew/bin"}, filepath.Dir(path)) &&
 		(has(shells, filepath.Base(path)) || filepath.Base(path) == "fish")
+}
+
+func cmdShow(args []string) int {
+	fs := newFlags("show")
+	if err := fs.Parse(args); err != nil {
+		return flagFail(fs, err)
+	}
+	if fs.NArg() != 1 || fs.Arg(0) == "" {
+		return fail("show needs one recording name. Use whynot list to find one")
+	}
+	s, err := load(fs.Arg(0))
+	if err != nil {
+		return fail("%s", clean(err.Error(), 400))
+	}
+	command := hideSecrets(s.Context.command(), s.Context.Env)
+	s.Host = hideSecrets(s.Host, s.Context.Env)
+	s.Place = hideSecrets(s.Place, s.Context.Env)
+	// A recording may already have hidden names, or come from an unredacted file.
+	hidden := s.Redacted
+	s.redact()
+	s.Redacted = append(s.Redacted, hidden...)
+	p := newPrinter(os.Stdout)
+	p.f("Recorded %s at %s on %s\n", s.Time.Format(time.RFC3339), clean(s.Place, 80), clean(s.Host, 120))
+	if command != "" {
+		p.f("Command: %s\nExit code: %d\n", clean(command, 2000), s.ExitCode)
+		if tail := lastLines(s.Stderr, 5); tail != "" {
+			p.f("Last errors:\n%s\n", tail)
+		}
+	} else {
+		p.f("Setup only. No command was recorded.\n")
+	}
+	p.f("\n")
+	p.setup(s)
+	return 0
 }
 
 func cmdList(args []string) int {

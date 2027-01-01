@@ -38,6 +38,9 @@
 .Cm list
 .Op Fl -json
 .Nm
+.Cm show
+.Ar name
+.Nm
 .Cm clean
 .Nm
 .Cm completion
@@ -126,6 +129,9 @@ is not set.
 The GitHub Action uses this report.
 .It Cm list
 Show recordings, newest first.
+.It Cm show
+Print the saved time, place, command, exit code, last five error lines and setup.
+The command is never run. A name is required.
 .It Cm clean
 Delete all recordings, also damaged ones.
 .It Cm completion
