@@ -471,12 +471,26 @@ func TestBashClue(t *testing.T) {
 		{[]string{"./tool.py"}, "", sure, "Use `bash` there"},
 		{nil, "[[ 1 ]]", sure, "bash -c"},
 		{nil, "", sure, "If it is there already"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: exec: -a: not found", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: a+=b: not found", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: disown: not found", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: compgen: not found", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: coproc: not found", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 2: Syntax error: Bad for loop variable", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 3: wait: Illegal option -n", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 4: read: Illegal option -s", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: faketool: not found", ""},
 	} {
 		f := newFailing(Context{Argv: c.argv, Script: c.script, Cwd: b.dir, Env: map[string]string{"PATH": "/usr/bin:/bin"}}, 2)
 		got := bashClue(c.output, f)
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%v %q, %q: got %q", c.argv, c.script, c.output, got)
 		}
+	}
+	// bashClue stays silent for a real program name; the full clue must still name it.
+	f := newFailing(Context{Argv: []string{"./plain.sh"}, Cwd: b.dir, Env: map[string]string{"PATH": "/usr/bin:/bin"}}, 127)
+	if got := clue("job.sh: 1: faketool: not found", f); !strings.Contains(got, "`faketool`") {
+		t.Errorf("full clue: got %q", got)
 	}
 }
 

@@ -41,7 +41,9 @@ var (
 		`\[\[: (?:command )?not found`, `unexpected operator`, `Syntax error: "\(" unexpected`, `syntax error: unexpected "\("`,
 		`Bad substitution`, `Syntax error: redirection unexpected`,
 		`(?m)(?:^|[\s:])(?:source|declare|typeset|let|shopt|pushd|popd|mapfile|readarray): (?:command )?not found`,
-		`\bread: (?:line \d+: )?[Ii]llegal option -a\b`, `\bset: (?:line \d+: )?[Ii]llegal option -o pipefail\b`,
+		`\bread: (?:line \d+: )?[Ii]llegal option -[as]\b`, `\bwait: (?:line \d+: )?[Ii]llegal option -n\b`,
+		`\bset: (?:line \d+: )?[Ii]llegal option -o pipefail\b`, `Syntax error: Bad for loop variable`,
+		`(?:^|[\s:])(?:exec: -a|disown|compgen|coproc|[A-Za-z_]\w*\+=\S*): (?:command )?not found`,
 		bashToo,
 	}, "|"))
 	// bash itself can say these too, about a real mistake.
