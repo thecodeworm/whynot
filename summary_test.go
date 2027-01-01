@@ -151,6 +151,26 @@ func TestSummaryClue(t *testing.T) {
 	}
 }
 
+func TestSummaryClueSignalExit(t *testing.T) {
+	for _, tc := range []struct {
+		code         int
+		output, want string
+	}{
+		{137, "", "SIGKILL"},
+		{137, "Killed\n", "SIGKILL"},
+		{143, "", "SIGTERM"},
+		{143, "Terminated\n", "SIGTERM"},
+		{137, "job.sh: line 1: APP_REGION: unbound variable", "`APP_REGION` is not set here"},
+		{143, "bash: warning: setlocale: LC_ALL: cannot change locale (en_US.UTF-8)", "LC_ALL=C.UTF-8"},
+		{1, "", ""},
+	} {
+		got := summaryClue(tc.code, tc.output, Context{})
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("exit %d with %q: got %q, want %q", tc.code, tc.output, got, tc.want)
+		}
+	}
+}
+
 func TestSummarySetup(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)

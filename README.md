@@ -203,6 +203,9 @@ The Action uses `whynot summary --clue-file FILE` to save the clue separately
 from the Markdown report. With an older whynot that lacks this option, the
 report still works and the `clue` output is empty.
 
+When the log offers no clue, exit 137 suggests SIGKILL (often a memory limit),
+and exit 143 suggests SIGTERM (such as a cancellation or timeout).
+
 Good to know:
 
 - It works on Linux and macOS runners, x64 and arm64. Not on Windows.
