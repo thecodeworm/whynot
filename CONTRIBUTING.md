@@ -55,7 +55,7 @@ Run these before you push. `./build.sh test` does all but the last one:
 gofmt -l *.go              # must print nothing; gofmt -w *.go fixes it
 go vet ./...
 go test ./...
-shellcheck action/*.sh     # only if you changed a shell script there
+shellcheck build.sh demo/*.sh action/*.sh   # only if you changed a shell script
 ```
 
 GitHub runs the same checks on your pull request, on Linux and macOS, and the tests

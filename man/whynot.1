@@ -26,6 +26,7 @@
 .Op Fl o Ar file
 .Nm
 .Cm diff
+.Op Fl -json
 .Ar saved
 .Op Ar saved
 .Nm
@@ -113,6 +114,13 @@ and
 .Fl -list
 show when the host name, operating system or processor differs.
 Runs nothing.
+.Fl -json
+prints differences as JSON, with
+.Dv first
+and
+.Dv second
+in the same order as the text report. A value that is not set is null.
+Secrets are hidden.
 .It Cm summary
 Write a Markdown report about a command that just failed here, from a file with
 its output.
@@ -127,6 +135,8 @@ Relative and absolute Node file paths do not trigger a package clue.
 It also adds clues for certificate errors, Python ASCII locale errors and
 .Ql setlocale
 warnings, without letting a warning hide a more specific clue.
+If the log offers no clue, exit status 137 suggests SIGKILL (often a memory
+limit), and exit status 143 suggests SIGTERM (such as a cancellation or timeout).
 For
 .Ql Exec format error
 or

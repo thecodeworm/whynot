@@ -36,6 +36,7 @@ It worked here and failed there. Record both, then ask:
 Just compare two setups, running nothing:
   whynot env -o ci.json            save this setup (folder, variables, and more)
   whynot diff ci.json              compare a saved setup with this shell
+  whynot diff --json ci.json       print the differences as JSON
   whynot summary log.txt           Markdown about a failure, for GitHub Actions
 
   whynot list                      show recordings
@@ -84,6 +85,9 @@ func run(args []string) int {
 	}
 	help, known := commandHelp[name]
 	if !known {
+		if suggestion := suggestCommand(name); suggestion != "" {
+			return fail("unknown command %q. Did you mean '%s'?", name, suggestion)
+		}
 		return fail("unknown command %q. Try 'whynot help'.", name)
 	}
 	if wantsHelp(rest) {
@@ -130,6 +134,73 @@ func run(args []string) int {
 	}
 	fmt.Println("whynot", buildVersion())
 	return 0
+}
+
+// suggestCommand returns a close command name, resolving ties alphabetically.
+func suggestCommand(input string) string {
+	inputLength := len([]rune(input))
+
+	if inputLength < 3 {
+		return ""
+	}
+
+	maxDistance := 2
+	if inputLength <= 4 {
+		maxDistance = 1
+	}
+
+	best := ""
+	bestDistance := maxDistance + 1
+
+	for command := range commandHelp {
+		distance := editDistance(input, command)
+
+		if distance < bestDistance ||
+			(distance == bestDistance && distance <= maxDistance &&
+				(best == "" || command < best)) {
+			best = command
+			bestDistance = distance
+		}
+	}
+
+	if bestDistance > maxDistance {
+		return ""
+	}
+
+	return best
+}
+
+// editDistance calculates Levenshtein distance between two strings.
+func editDistance(a, b string) int {
+	ar := []rune(a)
+	br := []rune(b)
+
+	previous := make([]int, len(br)+1)
+	current := make([]int, len(br)+1)
+
+	for j := range previous {
+		previous[j] = j
+	}
+
+	for i := 1; i <= len(ar); i++ {
+		current[0] = i
+
+		for j := 1; j <= len(br); j++ {
+			cost := 0
+			if ar[i-1] != br[j-1] {
+				cost = 1
+			}
+
+			current[j] = min(
+				previous[j]+1,
+				min(current[j-1]+1, previous[j-1]+cost),
+			)
+		}
+
+		previous, current = current, previous
+	}
+
+	return previous[len(br)]
 }
 
 // wantsHelp looks for --help among whynot's own options, not the command's.
@@ -213,10 +284,12 @@ Exit codes: 0 cause found, 2 wrong usage, 3 no clear answer`,
 
 Prints this setup: folder, time zone, terminal, limits and variables. Secrets
 are hidden. Handy at the top of a CI job. -o saves it for 'whynot diff'.`,
-	"diff": `whynot diff SAVED
-whynot diff SAVED SAVED
+	"diff": `whynot diff [--json] SAVED
+whynot diff [--json] SAVED SAVED
 
-Compares a saved setup with this shell, or two with each other. Runs nothing.`,
+Compares a saved setup with this shell, or two with each other. Runs nothing.
+--json prints each difference with first and second values in the same order.
+Secrets are hidden.`,
 	"summary": `whynot summary [--setup SAVED] [--exit N] [--clue-file FILE] OUTPUT
 
 Writes a Markdown report about a command that just failed here, from a file

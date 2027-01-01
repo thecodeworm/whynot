@@ -21,7 +21,7 @@ var completions = map[string]string{
       record) words="-o -c --help" ;;
       env) words="-o --help" ;;
       summary) words="--setup --exit --clue-file --help" ;;
-      list) words="--json --help" ;;
+      diff|list) words="--json --help" ;;
       completion) words="bash zsh fish" ;;
       help) words="` + commandWords + `" ;;
     esac
@@ -46,7 +46,7 @@ _whynot() {
       record) words_=(-o -c --help) ;;
       env) words_=(-o --help) ;;
       summary) words_=(--setup --exit --clue-file --help) ;;
-      list) words_=(--json --help) ;;
+      diff|list) words_=(--json --help) ;;
       completion) words_=(bash zsh fish) ;;
       help) words_=(` + commandWords + `) ;;
     esac
@@ -63,7 +63,7 @@ fi`,
 	"fish": `complete -c whynot -n __fish_use_subcommand -f -a "` + commandWords + `"
 complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l yes -d "Do not ask first"
 complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l list -d "Only list differences"
-complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain list" -l json -d "Print JSON"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain diff list" -l json -d "Print JSON"
 complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l input -x -d "Answer to type"
 complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l timeout -x -d "Limit for each run"
 complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l max-runs -x -d "Most runs to try"
