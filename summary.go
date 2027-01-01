@@ -155,6 +155,18 @@ func codeBlock(s string) string {
 	return fence + "text\n" + strings.TrimRight(s, "\n") + "\n" + fence + "\n"
 }
 
+// killedClue explains exit codes 137 (SIGKILL) and 143 (SIGTERM).
+// It is checked after other clues so a clearer error message takes priority.
+func killedClue(code int, output string) string {
+	switch code {
+	case 137: // 128 + 9 = SIGKILL
+		return "the command was killed (exit 137). This often means it ran out of memory, but it can also be another signal 9 source."
+	case 143: // 128 + 15 = SIGTERM
+		return "the command was terminated (exit 143). This often means it was cancelled or ran out of time."
+	}
+	return ""
+}
+
 // summaryClue finds the best clue in the output. The names it repeats from
 // there are limited to letters, digits and _.+-
 func summaryClue(code int, output string, c Context) string {
@@ -169,6 +181,9 @@ func summaryClue(code int, output string, c Context) string {
 		if strings.Contains(s, "where the command started") {
 			s += " If the command uses cd first, look for it there instead."
 		}
+		return s
+	}
+	if s := killedClue(code, output); s != "" {
 		return s
 	}
 	name := missingProgram(output, code, c)

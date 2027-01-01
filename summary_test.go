@@ -197,3 +197,27 @@ func TestSummaryClueUnsetOnlyWhenMissing(t *testing.T) {
 		t.Errorf("a value reached the clue: %q", got)
 	}
 }
+
+func TestSummaryKilledClue(t *testing.T) {
+	t.Parallel()
+	c := Context{Env: map[string]string{"PATH": "/usr/bin:/bin"}, Cwd: "/"}
+
+	for _, tc := range []struct {
+		code         int
+		output, want string
+	}{
+		{137, "", "the command was killed"},
+		{143, "", "the command was terminated"},
+		{137, "Killed", "the command was killed"},
+		{143, "Terminated", "the command was terminated"},
+		{137, "Out of memory", "the command was killed"},
+		{143, "Cancelled", "the command was terminated"},
+		{1, "Killed", ""},        // exit 1 doesn't get killed clue
+		{137, "segmentation fault", "the command was killed"}, // other clue wins
+	} {
+		got := summaryClue(tc.code, tc.output, c)
+		if (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("code %d, output %q: got %q, want %q", tc.code, tc.output, got, tc.want)
+		}
+	}
+}
