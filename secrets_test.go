@@ -9,6 +9,7 @@ import (
 )
 
 func TestSecretThatIsNotUTF8(t *testing.T) {
+	needsUnix(t, "variables that can hold any byte")
 	t.Parallel()
 	b := newBox(t)
 	b.write("job.sh", "#!/bin/sh\necho \"login with $API_TOKEN\" >&2\nexit 4\n")

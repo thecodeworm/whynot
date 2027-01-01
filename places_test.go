@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,6 +145,7 @@ func TestPlaces(t *testing.T) {
 
 // Checked without running anything, because CI machines often have Node already.
 func TestSuggestsSetupAction(t *testing.T) {
+	needsUnix(t, "whynot ci")
 	f := Factor{Kind: "env", Name: "PATH", Good: ptr("/x/bin"), Add: []string{"/x/bin"}}
 	if got := fix(f, "clean-ci", Context{}, "node"); !strings.Contains(got, "actions/setup-node") {
 		t.Error(got)
@@ -168,6 +170,7 @@ func TestTimeZoneWithoutTZ(t *testing.T) {
 }
 
 func TestEnvAndDiff(t *testing.T) {
+	needsUnix(t, "a PATH with colons")
 	t.Parallel()
 	b := newBox(t)
 	b.write("sub/x", "")
@@ -190,8 +193,86 @@ func TestEnvAndDiff(t *testing.T) {
 		}
 	}
 	t.Logf("exit %d\n%s", code, out)
+
+	// Diff does not know which setup works. Its JSON keeps the text output's
+	// first/second order and never exposes the secret in the saved setup.
+	readDiff := func(s side, args ...string) map[string]json.RawMessage {
+		t.Helper()
+		out, code := b.whynot(s, append([]string{"diff", "--json"}, args...)...)
+		if strings.Contains(out, "hunter2") {
+			t.Fatal("secret leaked in JSON")
+		}
+		var d map[string]json.RawMessage
+		if code != 0 || json.Unmarshal([]byte(out), &d) != nil {
+			t.Fatalf("diff --json: exit %d\n%s", code, out)
+		}
+		return d
+	}
+	checkValues := func(d map[string]json.RawMessage, name, first, second string) {
+		t.Helper()
+		var rows []map[string]json.RawMessage
+		if err := json.Unmarshal(d["differences"], &rows); err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range rows {
+			if string(row["name"]) != `"`+name+`"` {
+				continue
+			}
+			if string(row["kind"]) != `"env"` || string(row["first"]) != first || string(row["second"]) != second || row["works"] != nil || row["fails"] != nil {
+				t.Errorf("unexpected JSON difference: %v", row)
+			}
+			return
+		}
+		t.Errorf("missing difference %s", name)
+	}
+	here := side{env: []string{"PATH=/usr/bin:/bin:/here/only"}}
+	d := readDiff(here, "ci.json")
+	checkValues(d, "PATH", `"/usr/bin:/bin:/here/only"`, `"/usr/bin:/bin:/ci/only"`)
+	checkValues(d, "API_TOKEN", `null`, `"(hidden)"`)
+	if _, code := b.whynot(here, "env", "-o", "here.json"); code != 0 {
+		t.Fatal(code)
+	}
+	d = readDiff(side{}, "ci.json", "here.json")
+	checkValues(d, "PATH", `"/usr/bin:/bin:/ci/only"`, `"/usr/bin:/bin:/here/only"`)
+	checkValues(d, "API_TOKEN", `"(hidden)"`, `null`)
+	d = readDiff(side{}, "ci.json", "ci.json")
+	var hidden []string
+	if err := json.Unmarshal(d["hidden"], &hidden); err != nil || string(d["differences"]) != "[]" || len(hidden) != 1 || hidden[0] != "API_TOKEN" {
+		t.Errorf("same hidden setup: differences=%s, hidden=%s", d["differences"], d["hidden"])
+	}
+	d = readDiff(side{}, "here.json", "here.json")
+	for _, name := range []string{"differences", "untested", "hidden", "setup_notes"} {
+		if string(d[name]) != "[]" {
+			t.Errorf("identical setups: %s = %s, want []", name, d[name])
+		}
+	}
 	if _, code := b.whynot(side{}, "explain", b.dir+"/ci.json", b.dir+"/ci.json"); code != 2 {
 		t.Errorf("explain on a setup with no command: exit %d, want 2", code)
+	}
+}
+
+func TestDiffPathSameFoldersOrRepeated(t *testing.T) {
+	needsUnix(t, "a PATH with colons")
+	t.Parallel()
+	b := newBox(t)
+	if _, code := b.whynot(side{env: []string{"PATH=/usr/bin:/bin:/sbin"}}, "env", "-o", b.dir+"/a.json"); code != 0 {
+		t.Fatal(code)
+	}
+	out, _ := b.whynot(side{env: []string{"PATH=/sbin:/bin:/usr/bin"}}, "diff", "a.json")
+	for _, w := range []string{"same folders, in a different order", "folder 1: /sbin, but /usr/bin in a.json"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("missing %q\n%s", w, out)
+		}
+	}
+	if _, code := b.whynot(side{env: []string{"PATH=/usr/bin:/bin:/usr/bin"}}, "env", "-o", b.dir+"/twice.json"); code != 0 {
+		t.Fatal(code)
+	}
+	out, _ = b.whynot(side{env: []string{"PATH=/usr/bin:/bin"}}, "diff", "twice.json")
+	if !strings.Contains(out, "same folders, but /usr/bin is listed once in this shell and twice in twice.json") {
+		t.Errorf("missing the repeated-folder message\n%s", out)
+	}
+	if strings.Contains(out, "different order") {
+		t.Errorf("repeated folder reported as a different order\n%s", out)
 	}
 }
 
@@ -267,8 +348,85 @@ func TestWhereVariablesComeFrom(t *testing.T) {
 	}
 }
 
+func TestFishStartupSources(t *testing.T) {
+	needsUnix(t, "paths with forward slashes")
+	const config = ".config/fish/config.fish"
+	const first = ".config/fish/conf.d/10-tools.fish"
+	const second = ".config/fish/conf.d/20-other.fish"
+	for _, c := range []struct {
+		name   string
+		files  map[string]string
+		factor Factor
+		want   string
+	}{
+		{"config", map[string]string{config: "set -gx REGION eu\n"}, Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, "~/" + config + " line 1"},
+		{"conf.d", map[string]string{first: "\nset -gx REGION eu\n"}, Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, "~/" + first + " line 2"},
+		{"PATH", map[string]string{first: "fish_add_path ~/tools\n"}, Factor{Kind: "env", Name: "PATH", Good: ptr("/usr/bin"), Add: []string{"HOME/tools"}}, "~/" + first + " line 1"},
+		{"two conf.d files", map[string]string{first: "set -gx REGION eu\n", second: "set -gx REGION eu\n"}, Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, ""},
+		{"conf.d and config", map[string]string{first: "set -gx REGION eu\n", config: "set -gx REGION eu\n"}, Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, ""},
+		{"ignore other extensions", map[string]string{".config/fish/conf.d/tools.txt": "set -gx REGION eu\n"}, Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBox(t)
+			for name, body := range c.files {
+				b.write(name, body)
+			}
+			for i, folder := range c.factor.Add {
+				c.factor.Add[i] = strings.ReplaceAll(folder, "HOME", b.dir)
+			}
+			good := Context{Env: map[string]string{"HOME": b.dir, "SHELL": "/usr/bin/fish"}}
+			if got := whereSet(c.factor, good); got != c.want {
+				t.Errorf("whereSet = %q, want %q", got, c.want)
+			}
+			for _, place := range []string{"cron", "ssh"} {
+				got := notes([]Factor{c.factor}, Result{}, good, place, true)
+				if c.want == "" {
+					if len(got) != 0 {
+						t.Errorf("unexpected Why for %s: %q", place, got)
+					}
+					continue
+				}
+				want := c.factor.Name + " comes from " + c.want + ". Fish reads that file at startup, even without a terminal."
+				if len(got) != 1 || got[0] != want {
+					t.Errorf("notes for %s = %q, want %q", place, got, want)
+				}
+			}
+		})
+	}
+	b := newBox(t)
+	b.write(second, "set -gx REGION eu\n")
+	b.write(first, "set -gx REGION eu\n")
+	b.write(config, "set -gx REGION eu\n")
+	b.write(".config/fish/conf.d/not-fish.txt", "ignored\n")
+	if got := strings.Join(startupFiles("fish", b.dir), "|"); got != first+"|"+second+"|"+config {
+		t.Errorf("startup order = %q", got)
+	}
+}
+
+func TestManagerStartupHints(t *testing.T) {
+	needsUnix(t, "paths with forward slashes")
+	for _, c := range []struct{ dir, setup string }{
+		{".bun/bin", "export BUN_INSTALL=\"$HOME/.bun\"\nexport PATH=\"$BUN_INSTALL/bin:$PATH\""},
+		{".deno/bin", "export DENO_INSTALL=\"$HOME/.deno\"\nexport PATH=\"$DENO_INSTALL/bin:$PATH\""},
+		{"miniconda3/envs/3.12/bin", "conda activate 3.12"},
+	} {
+		b := newBox(t)
+		b.write(".bashrc", "# tools\n"+c.setup+"\n")
+		dir := filepath.Join(b.dir, c.dir)
+		good := Context{Env: map[string]string{"HOME": b.dir, "SHELL": "/bin/bash"}}
+		if got := whereSet(Factor{Kind: "env", Name: "PATH", Add: []string{dir}}, good); got != "~/.bashrc line 2" {
+			t.Errorf("%s: got %q, want ~/.bashrc line 2", c.dir, got)
+		}
+		if got := versionedBy(dir); got != "" {
+			t.Errorf("%s: unexpected version warning for %s", c.dir, got)
+		}
+	}
+}
+
 func TestFolderOfOneVersion(t *testing.T) {
 	for dir, want := range map[string]string{
+		"/home/sam/.bun/1.2/bin":                           "",
+		"/home/sam/.deno/2.0/bin":                          "",
 		"/home/user1/.volta/bin":                           "",
 		"/home/user1/.volta/tools/image/node/20.0.0/bin":   "volta",
 		"/home/sam/.nvm/versions/node/v24.1.0/bin":         "nvm",

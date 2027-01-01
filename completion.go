@@ -2,7 +2,7 @@ package main
 
 import "fmt"
 
-const commandWords = "cron ci ssh record explain env diff summary list show clean completion version help"
+const commandWords = "cron ci ssh sudo record explain env diff summary list show clean completion version help"
 const runWords = "--yes --list --json --input --timeout --max-runs"
 
 var completions = map[string]string{
@@ -16,13 +16,14 @@ var completions = map[string]string{
     words="` + commandWords + `"
   else
     case ${COMP_WORDS[1]} in
-      cron|ci|ssh) words="` + runWords + ` -c --help" ;;
+      cron|ci|ssh|sudo) words="` + runWords + ` -c --help" ;;
       explain) words="` + runWords + ` --help" ;;
       record) words="-o -c --help" ;;
       env) words="-o --help" ;;
+      clean) words="--older-than --help" ;;
       summary) words="--setup --exit --clue-file --help" ;;
       show) words="--help" ;;
-      list) words="--json --help" ;;
+      diff|list) words="--json --help" ;;
       completion) words="bash zsh fish" ;;
       help) words="` + commandWords + `" ;;
     esac
@@ -42,13 +43,14 @@ _whynot() {
     words_=(` + commandWords + `)
   else
     case $words[2] in
-      cron|ci|ssh) words_=(` + runWords + ` -c --help) ;;
+      cron|ci|ssh|sudo) words_=(` + runWords + ` -c --help) ;;
       explain) words_=(` + runWords + ` --help) ;;
       record) words_=(-o -c --help) ;;
       env) words_=(-o --help) ;;
+      clean) words_=(--older-than --help) ;;
       summary) words_=(--setup --exit --clue-file --help) ;;
       show) words_=(--help) ;;
-      list) words_=(--json --help) ;;
+      diff|list) words_=(--json --help) ;;
       completion) words_=(bash zsh fish) ;;
       help) words_=(` + commandWords + `) ;;
     esac
@@ -63,14 +65,15 @@ else
   compdef _whynot whynot
 fi`,
 	"fish": `complete -c whynot -n __fish_use_subcommand -f -a "` + commandWords + `"
-complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l yes -d "Do not ask first"
-complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l list -d "Only list differences"
-complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain list" -l json -d "Print JSON"
-complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l input -x -d "Answer to type"
-complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l timeout -x -d "Limit for each run"
-complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh explain" -l max-runs -x -d "Most runs to try"
-complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh record" -s c -x -d "Shell code to run"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l yes -d "Do not ask first"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l list -d "Only list differences"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain diff list" -l json -d "Print JSON"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l input -x -d "Answer to type"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l timeout -x -d "Limit for each run"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo explain" -l max-runs -x -d "Most runs to try"
+complete -c whynot -n "__fish_seen_subcommand_from cron ci ssh sudo record" -s c -x -d "Shell code to run"
 complete -c whynot -n "__fish_seen_subcommand_from record env" -s o -r -d "File to save to"
+complete -c whynot -n "__fish_seen_subcommand_from clean" -l older-than -x -d "Only older recordings"
 complete -c whynot -n "__fish_seen_subcommand_from summary" -l setup -r -d "Setup saved where it works"
 complete -c whynot -n "__fish_seen_subcommand_from summary" -l exit -x -d "Exit code to report"
 complete -c whynot -n "__fish_seen_subcommand_from summary" -l clue-file -r -d "File to save the clue to"

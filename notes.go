@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -141,6 +142,8 @@ func bashClue(output string, f failing) string {
 
 // Tools that add folders to PATH from a shell startup file.
 var managers = []struct{ part, name string }{
+	{"/.bun/", "Bun"}, {"/.deno/", "Deno"},
+	{"/miniconda3/envs/", "conda"}, {"/anaconda3/envs/", "conda"}, {"/.conda/envs/", "conda"},
 	{"/.nvm/", "nvm"}, {"/.pyenv/", "pyenv"}, {"/.rbenv/", "rbenv"}, {"/.asdf/", "asdf"},
 	{"/.volta/", "volta"}, {"/mise/", "mise"}, {"/fnm", "fnm"}, {"/.sdkman/", "SDKMAN"},
 	{"/.cargo/", "Rust"}, {"/usr/local/go/", "Go"}, {"/homebrew/", "Homebrew"}, {"/linuxbrew/", "Homebrew"},
@@ -155,7 +158,7 @@ func manager(dir string) string {
 	return ""
 }
 
-// startupFiles lists the files that a terminal with this shell reads, in order.
+// startupFiles lists the user startup files for this shell, in order.
 // bash and sh read only the first one of a few that they find.
 func startupFiles(shell, home string) []string {
 	switch filepath.Base(shell) {
@@ -169,7 +172,15 @@ func startupFiles(shell, home string) []string {
 	case "zsh":
 		return []string{".zshenv", ".zprofile", ".zshrc", ".zlogin"}
 	case "fish":
-		return []string{".config/fish/config.fish"}
+		const dir = ".config/fish/conf.d"
+		var files []string
+		entries, _ := os.ReadDir(filepath.Join(home, dir)) // ReadDir sorts by name.
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".fish") {
+				files = append(files, filepath.Join(dir, entry.Name()))
+			}
+		}
+		return append(files, ".config/fish/config.fish")
 	case "sh", "dash", "ash", "ksh":
 		return []string{".profile"}
 	}
@@ -256,6 +267,9 @@ func addsFolder(lines []string, dir, home string) int {
 	loads := regexp.MustCompile(`(?i)^(?:export|eval|source|\.|\[|if|set|test)\b|^[.\[]|path|\|\s*source`)
 	m := manager(dir)
 	for i, l := range lines {
+		if m == "conda" && strings.TrimSpace(l) == "conda activate "+filepath.Base(filepath.Dir(dir)) {
+			return i + 1
+		}
 		if listed.MatchString(l) || evaluated.MatchString(l) {
 			return i + 1
 		}
@@ -316,7 +330,11 @@ func notes(causes []Factor, failure Result, good Context, place string, local bo
 		if local {
 			if at := whereSet(f, good); at != "" {
 				why := "Only a terminal loads that file."
-				if place == "ssh" {
+				if place == "sudo" {
+					why = "sudo removes most environment variables and can reset PATH when sudoers sets secure_path."
+				} else if filepath.Base(good.Env["SHELL"]) == "fish" {
+					why = "Fish reads that file at startup, even without a terminal."
+				} else if place == "ssh" {
 					why = "A command over ssh does not get that far."
 				} else if strings.Contains(at, ".zshenv") {
 					why = "Only zsh loads that file."
@@ -327,6 +345,17 @@ func notes(causes []Factor, failure Result, good Context, place string, local bo
 		for _, d := range f.Add {
 			if m := versionedBy(d); m != "" {
 				out = append(out, fmt.Sprintf("That folder belongs to one version from %s. Update the path when you change version.", m))
+			}
+		}
+		// Check for PATH folders with literal $HOME, ${HOME}, $PATH, or ~
+		// These appear in the failing PATH (f.Bad), not in f.Add (which are missing folders)
+		if f.Name == "PATH" && f.Bad != nil {
+			badPath := splitPath(*f.Bad)
+			for _, d := range badPath {
+				if hasBrokenPathPrefix(d) {
+					out = append(out, fmt.Sprintf("PATH holds the text %q, which cron does not replace. Write the full path.", d))
+					break
+				}
 			}
 		}
 	}
@@ -342,7 +371,7 @@ func versionedBy(dir string) string {
 	for _, m := range managers {
 		if _, rest, ok := strings.Cut(dir+"/", m.part); ok {
 			switch m.name {
-			case "Homebrew", "Go", "Rust":
+			case "Homebrew", "Go", "Rust", "Bun", "Deno", "conda":
 				return ""
 			}
 			if strings.HasPrefix(rest, "_multishells/") { // fnm makes one for each terminal
@@ -355,6 +384,12 @@ func versionedBy(dir string) string {
 		}
 	}
 	return ""
+}
+
+// hasBrokenPathPrefix checks if a PATH folder has a literal $HOME, ${HOME}, $PATH, or ~ prefix.
+// These are not expanded by cron and indicate a configuration problem.
+func hasBrokenPathPrefix(dir string) bool {
+	return strings.HasPrefix(dir, "$HOME") || strings.HasPrefix(dir, "${HOME}") || strings.HasPrefix(dir, "$PATH") || strings.HasPrefix(dir, "~")
 }
 
 var (
@@ -381,7 +416,7 @@ func localeWarningClue(output string) string {
 
 // errorClue explains errors that mean the same wherever they happen.
 func errorClue(output string) string {
-	for _, f := range []func(string) string{windowsClue, sshClue, sudoClue, localeErrorClue, processorClue, libraryClue, dockerClue, screenClue} {
+	for _, f := range []func(string) string{windowsClue, sshClue, sudoClue, certClue, localeErrorClue, processorClue, libraryClue, dockerClue, networkClue, screenClue} {
 		if s := f(output); s != "" {
 			return s
 		}
@@ -402,6 +437,9 @@ func textClue(output string, f failing) string {
 
 // fileClue looks up the files that an error names.
 func fileClue(output string, f failing) string {
+	if s := shebangClue(output, f.cwd()); s != "" {
+		return s
+	}
 	if s := missingClue(output, f.cwd()); s != "" {
 		return s
 	}
@@ -426,8 +464,8 @@ func missingProgram(output string, code int, c Context) string {
 		all := re.FindAllStringSubmatch(output, -1)
 		for i := len(all) - 1; i >= 0; i-- {
 			name, match := all[i][1], all[i][0]
-			sure := code == 127 || strings.Contains(match, "command not found") || strings.Contains(match, "Unknown command") || strings.Contains(match, "executable file not found")
-			if _, err := lookPath(name, searchPath(c.Env), c.Cwd); sure && err != nil {
+			sure := code == 127 || strings.Contains(match, "command not found") || strings.Contains(match, "Unknown command") || strings.Contains(match, "executable file not found") || strings.Contains(match, "is not recognized")
+			if _, err := lookPath(name, c); sure && err != nil {
 				return name
 			}
 		}
@@ -437,7 +475,7 @@ func missingProgram(output string, code int, c Context) string {
 
 // noShebang reports whether a program is a text script with no #! line.
 func noShebang(c Context) (string, bool) {
-	if c.Script != "" || len(c.Argv) == 0 {
+	if c.Script != "" || len(c.Argv) == 0 || runtime.GOOS == "windows" { // which does not read that line
 		return "", false
 	}
 	p, err := resolve(c)

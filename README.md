@@ -51,11 +51,20 @@ Tab completion: `source <(whynot completion zsh)`, or `bash`, or
 whynot cron -- ./backup.sh       # in cron
 whynot ci -- ./test.sh           # on a clean CI machine, like GitHub Actions
 whynot ssh -- ./check.sh         # over ssh, without a terminal
+whynot sudo -- ./check.sh        # with simulated sudo variables
 ```
 
 These imitate each place on your own machine. Nothing connects anywhere. `cron` and
 `ssh` follow the system you run them on, because cron on Debian, Fedora, Alpine and
 a Mac does not start a job in the same way.
+
+`whynot sudo` changes variables only. It keeps your folder and terminal and
+uses placeholders for `SUDO_*`. It assumes Debian 12 or Fedora 41 defaults
+on those systems. On macOS it keeps `HOME` and leaves `PATH` unchanged
+because the default is unknown. Local sudo rules can differ.
+It runs as your account, so it cannot test root permissions. Only give it
+commands that do not elevate privileges. Try `whynot sudo --list -- ./check.sh`
+to see the differences without running anything.
 
 For example, `report.sh` runs `node --version`. It works in the terminal, because
 `.bashrc` loads nvm. cron does not read `.bashrc`:
@@ -81,6 +90,9 @@ Fix:
        PATH=/usr/bin:/bin:/home/sam/.nvm/versions/node/v24.1.0/bin
 ```
 
+For fish, startup-file clues also scan `~/.config/fish/conf.d/*.fish` before
+`config.fish`. [Fish reads these files in non-interactive shells too](https://fishshell.com/docs/current/#configuration), so a terminal is not required. If two files set the same variable, whynot does not name a source.
+
 **It works in one place and fails in another.** Record it in both, then ask:
 
 ```
@@ -103,6 +115,11 @@ whynot diff ci.json              # here
 
 Both `diff` and `--list` show a `machine` line when the host name, operating
 system or processor differs.
+
+Use `whynot diff --json ci.json` for a script, or `whynot diff --json first.json second.json`
+to compare two saved setups. Each item in `differences` gives `kind`, `name`, `first`
+and `second` in the text report's order. An unset value is `null`, secrets are
+hidden, and no differences gives `[]`.
 
 Or put `whynot env` at the top of a CI job to print its setup, with secrets hidden.
 
@@ -140,6 +157,10 @@ If it passes, nothing changes. If it fails, the step fails with the same exit
 code, and the job's summary page shows the end of the output and a likely
 cause. With one failing run there is no proof, so it is labeled a clue.
 For example, if `timeout` or `nohup` cannot find a program, the clue names it.
+
+When a command is not found, the report suggests `./` for an
+executable in the current directory. It also explains that aliases and shell functions are
+only available in the interactive shell.
 
 **The command runs once.** The action never uses `explain` or `cron`, so it is
 safe for a deploy.
@@ -194,6 +215,9 @@ The Action uses `whynot summary --clue-file FILE` to save the clue separately
 from the Markdown report. With an older whynot that lacks this option, the
 report still works and the `clue` output is empty.
 
+When the log offers no clue, exit 137 suggests SIGKILL (often a memory limit),
+and exit 143 suggests SIGTERM (such as a cancellation or timeout).
+
 Good to know:
 
 - It works on Linux and macOS runners, x64 and arm64. Not on Windows.
@@ -211,7 +235,7 @@ Good to know:
 
 | In your terminal | There | You see |
 | --- | --- | --- |
-| nvm, pyenv, Go or Homebrew is in PATH | cron has only `/usr/bin:/bin` | `command not found`, exit 127 |
+| nvm, pyenv, Bun, Deno, a conda environment, Go or Homebrew is in PATH | cron has only `/usr/bin:/bin` | `command not found`, exit 127 |
 | You are in the project folder | cron starts in your home folder, CI at the top of the checkout | `No such file or directory` |
 | bash or zsh runs it | cron uses `sh`, which is dash on Debian and Ubuntu | `[[: not found`, `unexpected operator` |
 | Your local time zone | CI machines use UTC | dates off by a day |
@@ -239,8 +263,9 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
 - **Find causes outside that list,** such as a missing file, the network, or
   different program versions on two machines. It says "Not explained" instead
   of guessing. When the error itself says enough, it adds a clue, labeled as not
-  proven: missing folders and broken links, sudo passwords, files that
-  belong to someone else, options that differ
+  proven: missing folders and broken links, a missing program on the `#!` line
+  of a script, sudo passwords, files that
+  belong to someone else, certificate errors, options that differ
   between Mac and Linux, locale errors and warnings (such as Python's ASCII
   codec error or `setlocale` warnings), and hidden characters or Windows line
   endings in a script. For `Exec format error` or `bad CPU type in executable`,
@@ -266,16 +291,27 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
 - **End everything a test run starts, on a Mac.** A program that moves to its own
   session, as daemons do, keeps running after the test. On Linux whynot ends it, unless
   whynot was started by `exec` from a script with other programs in the background.
-- **Run on Windows.**
+- **Do everything on Windows.** `record`, `explain`, `env` and `diff` work there, also
+  for batch files. Install whynot with Go. `cron`, `ci`, `ssh` and `sudo` do not work yet.
+  A test run has no terminal, so a difference in that is listed, not tested. Limits,
+  file permissions, and the errors of `cmd` and PowerShell are not looked at. `-c`
+  runs code with `cmd`, unless `SHELL` names another shell. A folder in `WHYNOT_DIR`
+  is only as private as the one it is in.
+
+Each "Not explained" answer has its own next step: see
+[docs/answers.md](docs/answers.md).
 
 ## In scripts
 
 Add `--yes` to skip the question and `--json` for output a program can read. In
-`--json`, `setup_notes` holds what whynot had to assume about cron or ssh here.
+`--json`, `setup_notes` holds what whynot had to assume about cron, ssh or sudo here.
 For `whynot cron --yes --json -- date +%F`, it also warns that cron treats
 `%` as a line break. BusyBox cron treats it literally.
 
-| Exit code | `cron`, `ci`, `ssh` | `explain` |
+The `clue` string and `odd_characters` list give unproven hints, separate from
+`causes`. They are `""` and `[]` when there are no hints.
+
+| Exit code | `cron`, `ci`, `ssh`, `sudo` | `explain` |
 | --- | --- | --- |
 | 0 | it works there | cause found |
 | 1 | it fails there | |
@@ -297,7 +333,8 @@ before you share it, and only run `explain` on recordings you trust, because it
 runs the command inside them.
 
 Recordings stay in `~/.whynot`, readable only by you. `whynot clean` deletes
-them. Nothing is ever sent anywhere. If you set `WHYNOT_DIR`, give whynot a
+them, and `whynot clean --older-than 7d` only those made more than seven days
+ago. Nothing is ever sent anywhere. If you set `WHYNOT_DIR`, give whynot a
 folder of its own: it makes that folder private, and leaves out recordings that
 belong to another account.
 

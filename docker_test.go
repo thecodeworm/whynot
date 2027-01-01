@@ -56,6 +56,7 @@ func TestDockerClueIsShown(t *testing.T) {
 	if out, _ := b.whynot(side{}, "summary", "--exit", "1", "log.txt"); !strings.Contains(out, "**A clue, not proven:** this account may not use Docker") {
 		t.Error(out)
 	}
+	needsUnix(t, "files with modes")
 	// Any other "permission denied" keeps the clue it had.
 	b.write("script.sh", "exit 0\n")
 	if err := os.Chmod(filepath.Join(b.dir, "script.sh"), 0o644); err != nil {

@@ -171,15 +171,23 @@ func summaryClue(code int, output string, c Context) string {
 		}
 		return s
 	}
-	name := missingProgram(output, code, c)
-	if name == "" {
-		return localeWarningClue(output)
+	if name := missingProgram(output, code, c); name != "" {
+		s := fmt.Sprintf("`%s` was not found. It may not be installed on this runner, or its folder is not in PATH.", name)
+		if a := setupAction[name]; a != "" {
+			s += fmt.Sprintf(" `%s` can install it.", a)
+		}
+		return s
 	}
-	s := fmt.Sprintf("`%s` was not found. It may not be installed on this runner, or its folder is not in PATH.", name)
-	if a := setupAction[name]; a != "" {
-		s += fmt.Sprintf(" `%s` can install it.", a)
+	if s := localeWarningClue(output); s != "" {
+		return s
 	}
-	return s
+	switch code {
+	case 137:
+		return "The command was killed (SIGKILL), often because the runner ran out of memory."
+	case 143:
+		return "The command was terminated (SIGTERM). The job may have been cancelled or timed out."
+	}
+	return ""
 }
 
 // Variables that always differ between a person's computer and a runner.
@@ -316,8 +324,8 @@ func setupDiff(there, here Snapshot, output string) string {
 
 	// PATH folders from another computer rarely exist here, so only show a few.
 	var dirs []string
-	have := strings.Split(b.Env["PATH"], ":")
-	for _, d := range strings.Split(g.Env["PATH"], ":") {
+	have := splitPathOf(here.OS, b.Env["PATH"])
+	for _, d := range splitPathOf(there.OS, g.Env["PATH"]) {
 		if d != "" && !has(have, d) && !has(dirs, d) {
 			dirs = append(dirs, d)
 		}

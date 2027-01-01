@@ -1,3 +1,5 @@
+//go:build unix
+
 package main
 
 import (
@@ -6,6 +8,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -64,14 +67,14 @@ func permissionClue(output, cwd string, code int) string {
 	for _, l := range strings.Split(output, "\n") {
 		if m := deniedLast.FindStringSubmatch(l); m != nil {
 			if before, path := pathAtEnd(m[1]); path != "" {
-				if c := whyDenied(path, cwd, need(before)); c != "" {
+				if c := whyDenied(path, cwd, need(before), onNoexec); c != "" {
 					return c
 				}
 			}
 		}
 		for _, re := range deniedPath {
 			if m := re.FindStringSubmatchIndex(l); m != nil {
-				if c := whyDenied(l[m[2]:m[3]], cwd, need(l[:m[2]])); c != "" {
+				if c := whyDenied(l[m[2]:m[3]], cwd, need(l[:m[2]]), onNoexec); c != "" {
 					return c
 				}
 			}
@@ -88,8 +91,9 @@ const (
 )
 
 // whyDenied says why this account may not use a file. need is what the command
-// wanted to do with it, or 0 if the error does not say.
-func whyDenied(name, cwd string, need int) string {
+// wanted to do with it, or 0 if the error does not say. noexec tells whether the
+// disk that holds a path lets no program start.
+func whyDenied(name, cwd string, need int, noexec func(string) bool) string {
 	if cwd == "" && !filepath.IsAbs(name) {
 		return ""
 	}
@@ -128,6 +132,14 @@ func whyDenied(name, cwd string, need int) string {
 		}
 		return s
 	}
+	// Checked before asking may(canRun), which also says no on such a disk.
+	if what == "file" && (need == canRun || (need == 0 && may(canWrite) && may(canRead))) && hasRunBit(st.Mode(), sys) && noexec(p) {
+		s := fmt.Sprintf("the disk that holds `%s` is mounted with `noexec`, so no program on it can start. Move the file to another disk.", name)
+		if name != "it" {
+			s += fmt.Sprintf(" If it is a shell script, `sh %s` also works.", shellQuote(name))
+		}
+		return s
+	}
 	if (need == 0 && may(canWrite) && may(canRead)) || (need == canWrite && may(canWrite)) || (need == canRun && may(canRun)) {
 		return "" // it works for this account, so the reason is somewhere else
 	}
@@ -142,6 +154,24 @@ func whyDenied(name, cwd string, need int) string {
 		return s + ". Running the command once with sudo can cause that."
 	}
 	return s + "."
+}
+
+// hasRunBit says whether a file's permissions let this account run it. Unlike
+// access, it does not look at the disk.
+func hasRunBit(mode os.FileMode, sys *syscall.Stat_t) bool {
+	bit := os.FileMode(0o001)
+	switch me := os.Geteuid(); {
+	case me == 0:
+		bit = 0o111
+	case int(sys.Uid) == me:
+		bit = 0o100
+	default:
+		groups, _ := os.Getgroups()
+		if int(sys.Gid) == os.Getegid() || slices.Contains(groups, int(sys.Gid)) {
+			bit = 0o010
+		}
+	}
+	return mode&bit != 0
 }
 
 func account(uid int) string {

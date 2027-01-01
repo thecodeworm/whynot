@@ -138,6 +138,7 @@ func TestMacOSAddressSpaceUntested(t *testing.T) {
 }
 
 func TestChildHelperPreservesArgvEnvAndNoShebang(t *testing.T) {
+	needsUnix(t, "/bin/sh")
 	t.Parallel()
 	dir := t.TempDir()
 	script := filepath.Join(dir, "check.sh")
@@ -158,6 +159,33 @@ func TestChildHelperPreservesArgvEnvAndNoShebang(t *testing.T) {
 	}
 	if !strings.Contains(res.Output, "./check.sh|clean|") {
 		t.Fatalf("expected preserved argv[0] and clean env, got %q", res.Output)
+	}
+}
+
+// The limit helper names the file in its message, and keeps the exit code that
+// startCode gives the error.
+func TestReplayNamesTheFile(t *testing.T) {
+	needsUnix(t, "programs that a #! line can name")
+	t.Parallel()
+	b := newBox(t)
+	b.write("file", "not a directory\n")
+	b.write("under.sh", "#!"+b.dir+"/file/sh\necho hi\n")
+	b.write("loop.sh", "#!"+b.dir+"/loop\necho hi\n")
+	if err := os.Symlink("loop", b.dir+"/loop"); err != nil {
+		t.Fatal(err)
+	}
+	for script, why := range map[string]string{
+		"under.sh": "not a directory",
+		"loop.sh":  "too many levels of symbolic links",
+	} {
+		path := b.dir + "/" + script
+		out, _ := b.whynot(side{}, "cron", "--yes", "--json", "--", path)
+		if !strings.Contains(out, `"exit_code": 126`) {
+			t.Errorf("%s: want exit code 126\n%s", script, out)
+		}
+		if want := "fork/exec " + path + ": " + why; !strings.Contains(out, want) {
+			t.Errorf("%s: want %q\n%s", script, want, out)
+		}
 	}
 }
 

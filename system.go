@@ -331,6 +331,8 @@ func (s system) defaultPath() string {
 		return "/bin:/usr/bin"
 	case "freebsd":
 		return "/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin"
+	case "windows":
+		return ""
 	}
 	return shortPath
 }

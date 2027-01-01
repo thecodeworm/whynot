@@ -1,7 +1,8 @@
 # Working on whynot
 
 whynot finds out why a command works in one place and fails in another, and
-proves it by running the command. It is a small Go program for Mac and Linux.
+proves it by running the command. It is a small Go program for Mac and Linux,
+and in part for Windows.
 Read [CONTRIBUTING.md](CONTRIBUTING.md) too: it has the file map and the rules
 for issues and pull requests.
 
@@ -37,6 +38,8 @@ One case: `go test -run 'TestPlaces/cron' -v .`
 - Tests run the real program. Do not assume a tool is missing: CI machines have
   Node, Python and more. Use a made-up name such as `faketool`.
 - Mac and Linux differ: `sh`, `date`, `echo` and `ps` all behave differently.
+- On Windows, `needsUnix` skips a test and says what it needs. The tests for Windows
+  are in `windows_test.go`.
 - Give a run that has to time out at least 4 seconds. CI machines are slow.
 
 ## Style

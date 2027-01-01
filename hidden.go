@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -27,6 +28,15 @@ func windowsClue(output string) string {
 
 var shells = []string{"sh", "bash", "dash", "zsh", "ksh", "ash"}
 
+// unixShell says if a program is one of these. On Windows, it is called bash.exe.
+func unixShell(path string) bool {
+	name := filepath.Base(path)
+	if runtime.GOOS == "windows" {
+		name = strings.TrimSuffix(strings.ToLower(name), ".exe")
+	}
+	return has(shells, name)
+}
+
 // scriptPath finds the script that a command runs, or "" when that is not clear.
 // It can be a program too.
 func scriptPath(c Context) string {
@@ -37,7 +47,7 @@ func scriptPath(c Context) string {
 	if err != nil {
 		return ""
 	}
-	if has(shells, filepath.Base(p)) { // sh job.sh
+	if unixShell(p) { // sh job.sh
 		if p = shellFile(c.Argv[1:]); p == "" {
 			return ""
 		}
@@ -90,6 +100,9 @@ func scriptText(path string) string {
 // checkScript finds the shell script a command runs, and the characters in it
 // that look normal but are not. Copying from a web page or a chat adds them.
 func checkScript(c Context) (path string, odd []string) {
+	if runtime.GOOS == "windows" && c.hasCommand() && !unixShell(c.argv()[0]) {
+		return "", nil // cmd and PowerShell read these characters in another way
+	}
 	if c.Script != "" {
 		return "", oddCharacters("the code", c.Script)
 	}
