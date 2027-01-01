@@ -85,6 +85,9 @@ func run(args []string) int {
 	}
 	help, known := commandHelp[name]
 	if !known {
+		if suggestion := suggestCommand(name); suggestion != "" {
+			return fail("unknown command %q. Did you mean '%s'?", name, suggestion)
+		}
 		return fail("unknown command %q. Try 'whynot help'.", name)
 	}
 	if wantsHelp(rest) {
@@ -131,6 +134,62 @@ func run(args []string) int {
 	}
 	fmt.Println("whynot", buildVersion())
 	return 0
+}
+
+// suggestCommand returns a close command name, resolving ties alphabetically.
+func suggestCommand(input string) string {
+	best := ""
+	bestDistance := 3
+
+	for command := range commandHelp {
+		distance := editDistance(input, command)
+
+		if distance < bestDistance ||
+			(distance == bestDistance && distance <= 2 &&
+				(best == "" || command < best)) {
+			best = command
+			bestDistance = distance
+		}
+	}
+
+	if bestDistance > 2 {
+		return ""
+	}
+
+	return best
+}
+
+// editDistance calculates Levenshtein distance between two strings.
+func editDistance(a, b string) int {
+	ar := []rune(a)
+	br := []rune(b)
+
+	previous := make([]int, len(br)+1)
+	current := make([]int, len(br)+1)
+
+	for j := range previous {
+		previous[j] = j
+	}
+
+	for i := 1; i <= len(ar); i++ {
+		current[0] = i
+
+		for j := 1; j <= len(br); j++ {
+			cost := 0
+			if ar[i-1] != br[j-1] {
+				cost = 1
+			}
+
+			current[j] = min(
+				previous[j]+1,
+				min(current[j-1]+1, previous[j-1]+cost),
+			)
+		}
+
+		previous, current = current, previous
+	}
+
+	return previous[len(br)]
 }
 
 // wantsHelp looks for --help among whynot's own options, not the command's.

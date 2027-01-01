@@ -31,6 +31,44 @@ func TestHelpAndTyposNeverDelete(t *testing.T) {
 		t.Errorf("clean: exit %d, %d recordings left", code, count())
 	}
 }
+func TestUnknownCommandSuggestions(t *testing.T) {
+	b := newBox(t)
+
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"recrod", "record"},
+		{"crn", "cron"},
+		{"explian", "explain"},
+	}
+
+	for _, tt := range tests {
+		out, code := b.whynot(side{}, tt.input)
+
+		if code != 2 {
+			t.Errorf("%s: expected exit code 2, got %d", tt.input, code)
+		}
+
+		if !strings.Contains(out, "Did you mean '"+tt.want+"'?") {
+			t.Errorf("%s: expected suggestion %q\n%s", tt.input, tt.want, out)
+		}
+	}
+}
+
+func TestUnknownCommandWithoutSuggestion(t *testing.T) {
+	b := newBox(t)
+
+	out, code := b.whynot(side{}, "./backup.sh")
+
+	if code != 2 {
+		t.Errorf("expected exit code 2, got %d", code)
+	}
+
+	if strings.Contains(out, "Did you mean") {
+		t.Errorf("unexpected suggestion:\n%s", out)
+	}
+}
 
 func TestHelpForEveryCommand(t *testing.T) {
 	for _, name := range strings.Fields(commandWords) {
