@@ -311,6 +311,12 @@ For `whynot cron --yes --json -- date +%F`, it also warns that cron treats
 The `clue` string and `odd_characters` list give unproven hints, separate from
 `causes`. They are `""` and `[]` when there are no hints.
 
+`--stdin FILE` feeds the contents of FILE as piped input to each test run.
+For a command that reads standard input, save the input first
+(for example, `echo hi > data.txt`) and pass it:
+`whynot explain --stdin data.txt good.json bad.json`.
+Whynot stores nothing extra — the user provides the file itself.
+
 | Exit code | `cron`, `ci`, `ssh`, `sudo` | `explain` |
 | --- | --- | --- |
 | 0 | it works there | cause found |

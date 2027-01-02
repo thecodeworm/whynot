@@ -3,7 +3,7 @@ package main
 import "fmt"
 
 const commandWords = "cron ci ssh sudo record explain env diff summary list show clean completion version help"
-const runWords = "--yes --list --json --input --timeout --max-runs"
+const runWords = "--yes --list --json --input --stdin --timeout --max-runs"
 
 var completions = map[string]string{
 	"bash": `_whynot() {

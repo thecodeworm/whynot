@@ -219,6 +219,13 @@ list contain hints that whynot has not proven.
 Type this when the command asks a question.
 Can be given more than once.
 Answers of 4 or more characters are hidden in the output.
+.It Fl -stdin Ar file
+Feed the contents of
+.Ar file
+as piped input to each test run.
+The user saves piped input to a file themselves, such as
+.Li echo hi > data.txt ,
+so whynot stores nothing extra.
 .It Fl -setup Ar saved
 For
 .Cm summary :

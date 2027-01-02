@@ -261,7 +261,7 @@ func (r Result) passed() bool { return r.Code == 0 && !r.TimedOut && r.Problem =
 
 // replay runs the command in a recreated context, with its output captured.
 // Any input is typed into the terminal, for commands that ask questions.
-func replay(parent context.Context, c Context, timeout time.Duration, input []string) Result {
+func replay(parent context.Context, c Context, timeout time.Duration, input []string, stdin []byte) Result {
 	path, fullPath, err := program(c)
 	if err != nil {
 		return Result{Code: startCode(err), Output: err.Error()}
@@ -298,6 +298,8 @@ func replay(parent context.Context, c Context, timeout time.Duration, input []st
 		}
 		if c.TTY[0] {
 			cmd.Stdin = slave
+		} else if len(stdin) > 0 {
+			cmd.Stdin = bytes.NewReader(stdin)
 		}
 		return cmd
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Windows ignores the case of a name, and has no umask and no open-file limit.
@@ -176,5 +177,25 @@ func TestMakeXargsClue(t *testing.T) {
 	}
 	if got := clue("cat: notes.txt: No such file or directory", failing{code: 1}); got != "" {
 		t.Errorf("clue = %q, want no clue", got)
+	}
+}
+
+func TestReplayStdin(t *testing.T) {
+	needsUnix(t, "piped input")
+	b := newBox(t)
+	b.write("read-it.sh", "#!/bin/sh\nif [ \"$(cat)\" = hello ]; then exit 0; else exit 1; fi\n")
+
+	c := Context{Argv: []string{"./read-it.sh"}, Cwd: b.dir, Env: map[string]string{"PATH": "/usr/bin:/bin"}, TTY: [3]bool{false, false, false}}
+
+	// Without stdin: the command gets no input and fails.
+	r := replay(t.Context(), c, 10*time.Second, nil, nil)
+	if r.passed() {
+		t.Error("without stdin: replay should fail")
+	}
+
+	// With stdin: the command gets the input and passes.
+	r = replay(t.Context(), c, 10*time.Second, nil, []byte("hello\n"))
+	if !r.passed() {
+		t.Errorf("with stdin: replay should pass, got code=%d problem=%q output=%q", r.Code, r.Problem, r.Output)
 	}
 }

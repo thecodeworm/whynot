@@ -153,7 +153,7 @@ func TestChildHelperPreservesArgvEnvAndNoShebang(t *testing.T) {
 		Umask:  0o022,
 		Limits: probeResourceLimits(),
 	}
-	res := replay(t.Context(), ctx, 5_000_000_000, nil)
+	res := replay(t.Context(), ctx, 5_000_000_000, nil, nil)
 	if res.Code != 7 {
 		t.Fatalf("expected exit code 7, got %d (problem=%q output=%q)", res.Code, res.Problem, res.Output)
 	}
@@ -200,7 +200,7 @@ func TestWindowsSkipsUnsupportedLimitsOnReplay(t *testing.T) {
 		Env:    map[string]string{"PATH": os.Getenv("PATH")},
 		Limits: Limits{Stack: &Limit{Value: 8192 * 1024}},
 	}
-	res := replay(t.Context(), ctx, 5_000_000_000, nil)
+	res := replay(t.Context(), ctx, 5_000_000_000, nil, nil)
 	if res.Code != 0 || res.Problem != "" {
 		t.Fatalf("expected replay to succeed on Windows when limits are unsupported, got code=%d problem=%q output=%q", res.Code, res.Problem, res.Output)
 	}
