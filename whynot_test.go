@@ -79,7 +79,7 @@ func (b box) whynot(s side, args ...string) (string, int) {
 	b.t.Helper()
 	cmd := exec.Command("/bin/sh", append([]string{"-c", s.setup + "\nexec \"$0\" \"$@\"", self}, args...)...)
 	if onWindows {
-		if s.setup != "" || s.tty || has([]string{"record", "cron", "ci", "ssh", "sudo"}, args[0]) {
+		if s.setup != "" || s.tty || has([]string{"record", "cron", "ci", "ssh", "sudo", "systemd"}, args[0]) {
 			needsUnix(b.t, "a Unix shell or program to run")
 		}
 		cmd = exec.Command(self, args...)

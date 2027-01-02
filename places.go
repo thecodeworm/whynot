@@ -81,6 +81,167 @@ func cronContext(c Context, s system) (Context, []string) {
 	return n, nil
 }
 
+// What systemd 255 on Ubuntu 24.04 gives a service as PATH, and where it looks
+// for a program that ExecStart= names without a folder.
+const systemdPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"
+
+// systemdContext is what a system service gets from a unit that sets nothing
+// but User=. As root it is a unit without User=. The values were measured with
+// systemd 255 on Ubuntu 24.04. Limits that were not checked stay as they are.
+func systemdContext(c Context, s system) (Context, []string) {
+	n := c.clone()
+	var notes []string
+	env, ok := s.managerEnv()
+	if !ok {
+		env = s.localeEnv()
+		env["PATH"] = systemdPath
+		notes = append(notes, "whynot could not ask systemd for its variables, so it assumed the PATH of Ubuntu 24.04 and the system's locale file.")
+	}
+	n.Env = env
+	n.Cwd, n.TTY, n.Umask, n.NoFile = "/", [3]bool{}, 0o022, 1024
+	if s.uid == 0 {
+		// Without User=, there is no HOME, SHELL or LOGNAME.
+		n.Env["USER"] = "root"
+		notes = append(notes, "This imitates a service without User=, which runs as root. It has no HOME, SHELL or LOGNAME.")
+	} else {
+		name, home, shell := s.name, c.Env["HOME"], c.Env["SHELL"]
+		if login, found := s.loginShell(); found {
+			shell = login
+		}
+		if name == "" {
+			name = c.Env["USER"]
+		}
+		// systemd leaves out values that only stand for "none".
+		if home == "/nonexistent" {
+			home = ""
+		}
+		if b := filepath.Base(shell); b == "nologin" || b == "false" {
+			shell = ""
+		}
+		for k, v := range map[string]string{"USER": name, "LOGNAME": name, "HOME": home, "SHELL": shell} {
+			if v != "" {
+				n.Env[k] = v
+			}
+		}
+		notes = append(notes, "This imitates a service with User="+clean(orThis(name, "your-account"), 100)+
+			". Without User= it runs as root, with no HOME or SHELL.")
+	}
+	if c.Script != "" {
+		// ExecStart= does not use a shell, so -c stands for /bin/sh -c.
+		n.Env["SHELL"] = "/bin/sh"
+		notes = append(notes, "ExecStart= has no shell of its own, so whynot ran your code as ExecStart=/bin/sh -c would.")
+	}
+	return n, notes
+}
+
+// managerEnv asks the running systemd which variables it gives every service.
+// It runs nothing of the user's.
+func (s system) managerEnv() (map[string]string, bool) {
+	if s.root != "" { // a test's made-up system
+		return nil, false
+	}
+	if _, err := os.Stat("/run/systemd/system"); err != nil {
+		return nil, false
+	}
+	for _, p := range []string{"/usr/bin/systemctl", "/bin/systemctl"} {
+		if !executable(p) {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, p, "--system", "show-environment").Output()
+		if err != nil {
+			return nil, false
+		}
+		env := parseShowEnvironment(string(out))
+		return env, env["PATH"] != ""
+	}
+	return nil, false
+}
+
+// parseShowEnvironment reads NAME=value lines. systemctl writes a value with a
+// space or the like as $'...'. One with escapes in it is left out.
+func parseShowEnvironment(out string) map[string]string {
+	env := map[string]string{}
+	for _, l := range strings.Split(out, "\n") {
+		k, v, ok := strings.Cut(l, "=")
+		if !ok || !shellName.MatchString(k) || noisyVars[k] {
+			continue
+		}
+		if q, quoted := strings.CutPrefix(v, "$'"); quoted {
+			if strings.Contains(q, `\`) {
+				continue
+			}
+			v = strings.TrimSuffix(q, "'")
+		}
+		env[k] = v
+	}
+	return env
+}
+
+// localeEnv reads the locale that systemd loads when the system starts.
+func (s system) localeEnv() map[string]string {
+	all := map[string]string{}
+	if s.read("/etc/locale.conf") != "" {
+		s.envFile("/etc/locale.conf", all)
+	} else {
+		s.envFile("/etc/default/locale", all)
+	}
+	env := map[string]string{}
+	for k, v := range all {
+		if k == "LANG" || k == "LANGUAGE" || (strings.HasPrefix(k, "LC_") && k != "LC_ALL") {
+			env[k] = v
+		}
+	}
+	return env
+}
+
+// loginShell is the shell of this account in /etc/passwd.
+func (s system) loginShell() (string, bool) {
+	for _, l := range strings.Split(s.read("/etc/passwd"), "\n") {
+		f := strings.Split(l, ":")
+		if len(f) == 7 && f[0] == s.name {
+			return f[6], true
+		}
+	}
+	return "", false
+}
+
+// unitCommand makes the command one that ExecStart= can hold, which needs the
+// full path of the program. problem says why systemd could not start it at all.
+func unitCommand(s *Snapshot) (notes []string, problem string) {
+	c := s.Context
+	if c.Script != "" || len(c.Argv) == 0 {
+		return nil, ""
+	}
+	full, err := resolve(c)
+	if err != nil {
+		return nil, ""
+	}
+	if !filepath.IsAbs(c.Argv[0]) {
+		notes = append(notes, "In the unit, give the full path: ExecStart="+clean(full, 400)+". That is how whynot ran it.")
+		s.Context.Argv = append([]string{full}, c.Argv[1:]...)
+	}
+	if path, plain := noShebang(s.Context); plain {
+		problem = "systemd cannot start " + clean(path, 400) + ", because it has no #! line. Add one, such as #!/bin/sh, as its first line."
+	}
+	return notes, problem
+}
+
+// journalNote warns about the one thing a service's output cannot do.
+func journalNote(c Context) (string, bool) {
+	text := c.Script
+	if path, err := resolve(c); text == "" && err == nil {
+		if head := (system{}).read(path); strings.HasPrefix(head, "#!") {
+			text = head
+		}
+	}
+	if !strings.Contains(text, "/dev/stderr") && !strings.Contains(text, "/dev/stdout") {
+		return "", false
+	}
+	return "In a service, output goes to the journal, so writing to /dev/stdout or /dev/stderr by name fails. A test run cannot imitate that. Write >&2 for errors.", true
+}
+
 // ciContext is a clean CI machine. Hosted runners have many tools installed,
 // so this is stricter than most of them.
 func ciContext(c Context) Context {
@@ -208,12 +369,19 @@ func cmdPlace(place string, args []string) int {
 			newPrinter(os.Stdout).cut(*x.cut)
 		}
 	}
+	if place == "systemd" && runtime.GOOS != "linux" {
+		return fail("systemd runs only on Linux. Run this on the machine that has the service")
+	}
 	good, err := capture(fs.Args(), *script)
 	if err != nil {
 		return fail("%v", err)
 	}
-	bad := good
 	var about []string
+	problem := ""
+	if place == "systemd" {
+		about, problem = unitCommand(&good)
+	}
+	bad := good
 	switch place {
 	case "cron":
 		bad.Context, about = cronContext(good.Context, here)
@@ -235,9 +403,27 @@ func cmdPlace(place string, args []string) int {
 	case "ssh":
 		bad.Context, about = sshContext(good.Context, here)
 		bad.Place = "ssh"
+	case "systemd":
+		var more []string
+		bad.Context, more = systemdContext(good.Context, here)
+		about = append(about, more...)
+		if note, ok := journalNote(good.Context); ok {
+			about = append(about, note)
+		}
+		bad.Place = "systemd"
 	}
 	x.about = append(x.about, about...)
+	if problem != "" {
+		if x.json {
+			x.about = append(x.about, problem)
+		} else {
+			fmt.Println(problem + "\n")
+		}
+	}
 	code := investigate(good, bad, x)
+	if problem != "" && code == 0 && !x.list {
+		return 1 // systemd does not start it, even if a test run passes
+	}
 	if x.cut != nil && code == 0 && !x.list {
 		return 1 // cron does not run all of it, even if nothing reports an error
 	}

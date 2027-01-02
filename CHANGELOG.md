@@ -6,6 +6,8 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Added
+- `whynot systemd` checks a command as a systemd service would run it, and suggests
+  unit file lines such as `Environment=` and `WorkingDirectory=` (#9).
 - `whynot show NAME` prints one saved recording without running its command (#115).
 - `whynot clean --older-than 7d` deletes only old recordings and keeps newer and
   damaged ones (by @anubrat1606, #77).

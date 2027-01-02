@@ -355,7 +355,11 @@ func notes(causes []Factor, failure Result, good Context, place string, local bo
 			badPath := splitPath(*f.Bad)
 			for _, d := range badPath {
 				if hasBrokenPathPrefix(d) {
-					out = append(out, fmt.Sprintf("PATH holds the text %q, which cron does not replace. Write the full path.", d))
+					who := "cron"
+					if place == "systemd" {
+						who = "systemd"
+					}
+					out = append(out, fmt.Sprintf("PATH holds the text %q, which %s does not replace. Write the full path.", d, who))
 					break
 				}
 			}

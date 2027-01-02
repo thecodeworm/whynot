@@ -45,6 +45,12 @@ goes to your own `~/.whynot`; change `sam` to your own user name. Run
 `whynot record -- /home/sam/bin/backup.sh` in your terminal too, then
 `whynot explain` to compare the two recordings.
 
+To check a command before you write the unit, without waiting:
+
+```
+whynot systemd -- /home/sam/bin/backup.sh
+```
+
 ## A Git hook
 
 Save this as `.git/hooks/pre-commit` and make it executable with

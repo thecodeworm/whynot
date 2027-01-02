@@ -29,6 +29,7 @@ Will it work there? Checks right now, without waiting:
   whynot ci -- ./test.sh           on a clean CI machine, like GitHub Actions
   whynot ssh -- ./deploy-check.sh  over ssh, without a terminal
   whynot sudo -- ./check.sh        simulate sudo variables as your account
+  whynot systemd -- ./check.sh     as a systemd service
 
 It worked here and failed there. Record both, then ask:
   whynot record -- ./backup.sh     run a command and remember how it was run
@@ -48,14 +49,14 @@ Just compare two setups, running nothing:
 
 Use -c for shell code:             whynot cron -c 'source .env && ./run'
 
-explain, cron, ci, ssh and sudo run your command many times (often 20 to 50). They
-ask first. Do not use them on something like a deploy.
+explain, cron, ci, ssh, sudo and systemd run your command many times (often 20
+to 50). They ask first. Do not use them on something like a deploy.
 
 'whynot help COMMAND' shows more about one command.
 
 Options for record:   -o FILE      save the recording to FILE
 Options for summary:  --clue-file FILE  save just the clue to FILE
-Options for explain, cron, ci, ssh and sudo:
+Options for explain, cron, ci, ssh, sudo and systemd:
   --yes                do not ask before running
   --list               only list the differences, run nothing
   --json               print the answer as JSON
@@ -102,7 +103,7 @@ func run(args []string) int {
 		return cmdRecord(rest)
 	case "explain":
 		return cmdExplain(rest)
-	case "cron", "ci", "ssh", "sudo":
+	case "cron", "ci", "ssh", "sudo", "systemd":
 		return cmdPlace(name, rest)
 	case "env":
 		return cmdEnv(rest)
@@ -270,6 +271,16 @@ whynot sudo [options] -c 'SHELL CODE'
 Imitates sudo variables without calling sudo. Local rules can differ.
 Runs the command many times as your account and asks first. It cannot test
 root permissions. Only use commands that do not elevate privileges.
+` + runOptions + placeExit,
+	"systemd": `whynot systemd [options] -- COMMAND
+whynot systemd [options] -c 'SHELL CODE'
+
+Checks a command as a systemd service would run it: the folder /, few
+variables, a short PATH and no terminal. It imitates a unit that sets only
+User= to your account, or, when you are root, a unit without User=. It does not
+read your unit files. Linux only. Runs the command many times, and asks first.
+
+With -c, the code runs as in ExecStart=/bin/sh -c.
 ` + runOptions + placeExit,
 	"record": `whynot record [-o FILE] -- COMMAND
 whynot record [-o FILE] -c 'SHELL CODE'
