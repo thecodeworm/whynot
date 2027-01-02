@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +24,12 @@ type Factor struct {
 	Front  bool     // for PATH: they must come first
 	Drop   []string // for PATH: only these folders are in the way
 	apply  func(*Context)
+	from   [2]string // the systems Good and Bad were recorded on
+}
+
+// dirs splits both sides of a difference in PATH.
+func (f Factor) dirs() (good, bad []string) {
+	return splitPathOf(f.from[0], *f.Good), splitPathOf(f.from[1], *f.Bad)
 }
 
 // Report is what an explanation found.
@@ -79,8 +86,8 @@ func has(list []string, s string) bool {
 
 // missingPaths reports whether a value names a full path that is not on this machine.
 func missingPaths(v string) bool {
-	for _, p := range strings.Split(v, ":") {
-		if strings.HasPrefix(p, "/") {
+	for _, p := range splitPath(v) {
+		if filepath.IsAbs(p) {
 			if _, err := os.Stat(p); err != nil {
 				return true
 			}
@@ -94,9 +101,11 @@ func missingPaths(v string) bool {
 //
 // With raw set, nothing is replaced, for showing differences without running.
 func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (g, b Context, factors []Factor, untested, unchecked []string) {
+	good, bad, now = sameNames(good, bad, now)
 	g, b = good.Context.clone(), bad.Context.clone()
-	otherMachine := !raw && (good.Host != bad.Host || good.OS != bad.OS)
-	localIsBad := otherMachine && bad.Host == host
+	differentHost := good.Host != bad.Host || good.OS != bad.OS
+	adjustForHost := !raw && differentHost
+	localIsBad := adjustForHost && bad.Host == host
 
 	// Hidden values are not stored. Use the ones from the current environment.
 	fill := func(name string, c *Context) bool {
@@ -157,8 +166,8 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 		if same(gv, bv) {
 			continue
 		}
-		if otherMachine {
-			identity := k == "HOME" || k == "USER" || k == "LOGNAME" || k == "HOSTNAME"
+		if adjustForHost {
+			identity := k == "HOME" || k == "USER" || k == "LOGNAME" || k == "HOSTNAME" || (good.OS == "windows" && windowsAccount.MatchString(k))
 			if identity || (gv != nil && missingPaths(*gv)) || (bv != nil && missingPaths(*bv)) {
 				keep, set := gv, &b
 				if localIsBad {
@@ -176,7 +185,7 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 			}
 		}
 		hidden := secret[k] || has(good.Redacted, k) || has(bad.Redacted, k)
-		factors = append(factors, Factor{Kind: "env", Name: k, Good: gv, Bad: bv, Hidden: hidden, apply: func(c *Context) {
+		factors = append(factors, Factor{Kind: "env", Name: k, Good: gv, Bad: bv, Hidden: hidden, from: [2]string{good.OS, bad.OS}, apply: func(c *Context) {
 			if gv == nil {
 				delete(c.Env, k)
 			} else {
@@ -204,9 +213,20 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 		argv, script := g.Argv, g.Script
 		factors = append(factors, Factor{Kind: "command", Name: "command", Good: ptr(g.command()), Bad: ptr(b.command()), apply: func(c *Context) { c.Argv, c.Script = argv, script }})
 	}
+	if !raw && !hasTerminals {
+		if g.TTY != b.TTY {
+			untested = append(untested, fmt.Sprintf("terminal: %s vs %s (a test run has none on Windows yet)", ttyText(g.TTY), ttyText(b.TTY)))
+		}
+		g.TTY, b.TTY = [3]bool{}, [3]bool{}
+	}
 	if g.TTY != b.TTY {
 		v := g.TTY
 		factors = append(factors, Factor{Kind: "tty", Name: "terminal", Good: ptr(ttyText(g.TTY)), Bad: ptr(ttyText(b.TTY)), apply: func(c *Context) { c.TTY = v }})
+	}
+	if good.OS == "windows" { // which has no umask and no open-file limit
+		g.Umask, g.NoFile = b.Umask, b.NoFile
+	} else if bad.OS == "windows" {
+		b.Umask, b.NoFile = g.Umask, g.NoFile
 	}
 	if g.Umask != b.Umask {
 		v := g.Umask
@@ -264,37 +284,93 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 		}
 	}
 
-	if otherMachine {
+	if differentHost || good.Arch != bad.Arch {
 		untested = append(untested, fmt.Sprintf("machine: %s (%s/%s) vs %s (%s/%s)", good.Host, good.OS, good.Arch, bad.Host, bad.OS, bad.Arch))
-	} else {
+	}
+	if !adjustForHost {
 		if good.UID != bad.UID {
 			untested = append(untested, fmt.Sprintf("user: uid %d vs uid %d", good.UID, bad.UID))
 		} else if fmt.Sprint(good.Groups) != fmt.Sprint(bad.Groups) {
 			untested = append(untested, fmt.Sprintf("groups: %v vs %v", good.Groups, bad.Groups))
 		}
 	}
-	if good.Program != bad.Program && filepath.Base(good.Program) == filepath.Base(bad.Program) && otherMachine {
+	if good.Program != bad.Program && filepath.Base(good.Program) == filepath.Base(bad.Program) && adjustForHost {
 		untested = append(untested, fmt.Sprintf("program: %s vs %s", good.Program, bad.Program))
 	}
 	return
 }
 
+// Variables that name the account or the machine on Windows.
+var windowsAccount = regexp.MustCompile(`(?i)^(USERNAME|USERDOMAIN(_ROAMINGPROFILE)?|USERPROFILE|HOMEDRIVE|HOMEPATH|COMPUTERNAME|LOGONSERVER)$`)
+
+// sameNames gives each variable one name in two recordings from Windows, which
+// ignores case: PowerShell has SystemRoot where Git Bash has SYSTEMROOT.
+func sameNames(good, bad Snapshot, now map[string]string) (Snapshot, Snapshot, map[string]string) {
+	if good.OS != "windows" || bad.OS != "windows" {
+		return good, bad, now
+	}
+	first := map[string]string{}
+	name := func(k string) string {
+		if _, ok := first[strings.ToUpper(k)]; !ok {
+			first[strings.ToUpper(k)] = k
+		}
+		return first[strings.ToUpper(k)]
+	}
+	vars := func(env map[string]string) map[string]string {
+		out := make(map[string]string, len(env))
+		for _, k := range slices.Sorted(maps.Keys(env)) {
+			out[name(k)] = env[k]
+		}
+		return out
+	}
+	names := func(list []string) []string {
+		out := make([]string, len(list))
+		for i, k := range list {
+			out[i] = name(k)
+		}
+		return out
+	}
+	good.Context.Env, good.Redacted = vars(good.Context.Env), names(good.Redacted)
+	bad.Context.Env, bad.Redacted = vars(bad.Context.Env), names(bad.Redacted)
+	return good, bad, vars(now)
+}
+
 // ddmin shrinks a set that passes to a smaller one that still passes and that
 // stops passing if any single item is removed (delta debugging, Zeller).
-func ddmin[T any](set []T, passes func([]T) bool) []T {
+//
+// It never tries a set twice: it remembers the ones that failed, and one that
+// passes becomes the set to shrink. That memory lasts for one search, so every
+// run in confirm is real.
+func ddmin[T any](items []T, passes func([]T) bool) []T {
+	set := make([]int, len(items)) // positions, because two items can look alike
+	for i := range set {
+		set[i] = i
+	}
+	pick := func(at []int) (picked []T) {
+		for _, i := range at {
+			picked = append(picked, items[i])
+		}
+		return
+	}
+	failed := map[string]bool{}
+	try := func(at []int) bool {
+		key := fmt.Sprint(at)
+		failed[key] = failed[key] || !passes(pick(at))
+		return !failed[key]
+	}
 	n := 2
 	for len(set) >= 2 {
 		size := (len(set) + n - 1) / n
 		shrunk := false
 		for i := 0; i < len(set) && !shrunk; i += size {
-			part := append([]T(nil), set[i:min(i+size, len(set))]...)
-			if len(part) < len(set) && passes(part) {
+			part := append([]int(nil), set[i:min(i+size, len(set))]...)
+			if len(part) < len(set) && try(part) {
 				set, n, shrunk = part, 2, true
 			}
 		}
 		for i := 0; i < len(set) && !shrunk && n > 2; i += size {
-			rest := append(append([]T(nil), set[:i]...), set[min(i+size, len(set)):]...)
-			if passes(rest) {
+			rest := append(append([]int(nil), set[:i]...), set[min(i+size, len(set)):]...)
+			if try(rest) {
 				set, n, shrunk = rest, max(n-1, 2), true
 			}
 		}
@@ -305,7 +381,7 @@ func ddmin[T any](set []T, passes func([]T) bool) []T {
 			n = min(n*2, len(set))
 		}
 	}
-	return set
+	return pick(set)
 }
 
 func withFactors(base Context, fs []Factor) Context {
@@ -447,8 +523,11 @@ func confirm(e *experiment, fixed, broken Context) bool {
 func narrowPath(e *experiment, bad Context, causes []Factor, i int) Factor {
 	f := causes[i]
 	badPath := searchPath(bad.Env)
-	have := strings.Split(badPath, ":")
-	good := strings.Split(*f.Good, ":")
+	have := splitPath(badPath)
+	// Remove broken folders ($HOME, ${HOME}, $PATH, ~) from the failing PATH before building extra.
+	// These are not expanded by cron and should not appear in the suggested PATH.
+	have = slices.DeleteFunc(have, hasBrokenPathPrefix)
+	good := splitPath(*f.Good)
 	var missing, extra []string
 	for _, d := range good { // "" is the current folder
 		if !has(have, d) && !has(missing, d) {
@@ -461,7 +540,7 @@ func narrowPath(e *experiment, bad Context, causes []Factor, i int) Factor {
 		}
 	}
 	set := func(n Factor, dirs []string) Factor {
-		v := strings.Join(dirs, ":")
+		v := joinPath(dirs)
 		n.apply = func(c *Context) { c.Env["PATH"] = v }
 		return n
 	}
@@ -502,6 +581,8 @@ var nodeSpawn = regexp.MustCompile(`Error: spawn ([\w.+-]+) ENOENT(?:\s|$)`)
 
 var notFound = []*regexp.Regexp{
 	nodeSpawn,
+	regexp.MustCompile(`['"‘]([\w.+-]+)['"’] is not recognized as an internal or external command`),
+	regexp.MustCompile(`The term ['"‘]([\w.+-]+)['"’] is not recognized as (?:the|a) name of a cmdlet`),
 	regexp.MustCompile(`fish: Unknown command: ([\w.+-]+)`),
 	regexp.MustCompile(`command not found: ([\w.+-]+)`),
 	regexp.MustCompile(`([\w.+-]+): (?:command )?not found`),
@@ -517,7 +598,7 @@ var notFound = []*regexp.Regexp{
 func lostProgram(output string, fixed Context) string {
 	for _, re := range notFound {
 		for _, m := range re.FindAllStringSubmatch(output, -1) {
-			if _, err := lookPath(m[1], searchPath(fixed.Env), fixed.Cwd); err == nil {
+			if _, err := lookPath(m[1], fixed); err == nil {
 				return m[1]
 			}
 		}

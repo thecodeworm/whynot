@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,13 +19,18 @@ import (
 
 var self string
 
+// built is the folder of a program that tests build and share. See windows_test.go.
+var built string
+
 // The test binary doubles as whynot itself, so tests use the real program.
 func TestMain(m *testing.M) {
 	self, _ = os.Executable()
 	if os.Getenv("WHYNOT_TEST_MAIN") == "1" {
 		os.Exit(run(os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	os.RemoveAll(built)
+	os.Exit(code)
 }
 
 type side struct {
@@ -57,9 +65,25 @@ func (b box) write(name, body string) {
 	}
 }
 
+const onWindows = filepath.Separator == '\\'
+
+// needsUnix skips a test on Windows, which does not have what it needs.
+func needsUnix(t testing.TB, what string) {
+	t.Helper()
+	if onWindows {
+		t.Skip("needs " + what)
+	}
+}
+
 func (b box) whynot(s side, args ...string) (string, int) {
 	b.t.Helper()
 	cmd := exec.Command("/bin/sh", append([]string{"-c", s.setup + "\nexec \"$0\" \"$@\"", self}, args...)...)
+	if onWindows {
+		if s.setup != "" || s.tty || has([]string{"record", "cron", "ci", "ssh", "sudo"}, args[0]) {
+			needsUnix(b.t, "a Unix shell or program to run")
+		}
+		cmd = exec.Command(self, args...)
+	}
 	cmd.Dir = filepath.Join(b.dir, s.cwd)
 	cmd.Env = []string{"WHYNOT_TEST_MAIN=1", "WHYNOT_DIR=" + b.dir + "/store", "HOME=" + b.dir}
 	hasPath := false
@@ -335,10 +359,11 @@ func TestDdmin(t *testing.T) {
 	for i := range all {
 		all[i] = i
 	}
-	for _, want := range [][]int{{0}, {59}, {3, 41}, {1, 2, 58}} {
-		runs := 0
-		got := ddmin(all, func(s []int) bool {
+	search := func(size int, want []int) (runs, repeated int) {
+		tried := map[string]bool{}
+		got := ddmin(all[:size], func(s []int) bool {
 			runs++
+			tried[fmt.Sprint(s)] = true
 			n := 0
 			for _, x := range s {
 				for _, w := range want {
@@ -352,11 +377,35 @@ func TestDdmin(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("got %v, want %v", got, want)
 		}
+		return runs, runs - len(tried)
+	}
+	for _, want := range [][]int{{0}, {59}, {3, 41}, {1, 2, 58}} {
+		runs, repeated := search(60, want)
+		if repeated > 0 {
+			t.Errorf("%v: %d of %d runs were repeats", want, repeated, runs)
+		}
 		t.Log(fmt.Sprint(want), "took", runs, "runs")
+	}
+
+	// Causes in random places, but the same ones every time.
+	random := rand.New(rand.NewPCG(42, 0))
+	for causes := 1; causes <= 3; causes++ {
+		runs, repeated := 0, 0
+		for range 300 {
+			want := random.Perm(40)[:causes]
+			slices.Sort(want)
+			r, again := search(40, want)
+			runs, repeated = runs+r, repeated+again
+		}
+		if repeated > 0 {
+			t.Errorf("with %d of 40 as the cause: %d of %d runs were repeats", causes, repeated, runs)
+		}
+		t.Logf("with %d of 40 as the cause: %.1f runs on average", causes, float64(runs)/300)
 	}
 }
 
 func TestOtherMachine(t *testing.T) {
+	needsUnix(t, "folders without a drive")
 	good := Snapshot{Host: "mac", OS: "darwin", Context: Context{Argv: []string{"x"}, Cwd: "/", Env: map[string]string{"PATH": "/usr/bin", "TZ": "EST", "HOME": "/Users/a"}}}
 	bad := Snapshot{Host: "ci", OS: "linux", Context: Context{Argv: []string{"x"}, Cwd: "/no/such/dir", Env: map[string]string{"PATH": "/no/such/bin", "TZ": "UTC", "HOME": "/home/r"}}}
 	g, b, factors, untested, _ := compare(good, bad, "mac", nil, false)
@@ -371,11 +420,362 @@ func TestOtherMachine(t *testing.T) {
 	}
 }
 
+func TestListMachineDifferences(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	good := Snapshot{Version: 1, Host: "box", OS: "linux", Arch: "amd64",
+		Context: Context{Argv: []string{"x"}, Env: map[string]string{"HOME": "/home/a"}}}
+	if _, err := good.save(filepath.Join(b.dir, "good.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ host, os, arch string }{
+		{"box", "darwin", "amd64"}, {"box", "linux", "arm64"}, {"ci", "linux", "amd64"}, {"box", "linux", "amd64"},
+	} {
+		bad := Snapshot{Version: 1, Host: tc.host, OS: tc.os, Arch: tc.arch, ExitCode: 1,
+			Context: Context{Argv: []string{"x"}, Env: map[string]string{"HOME": "/home/a"}}}
+		if _, err := bad.save(filepath.Join(b.dir, "bad.json")); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"diff"}, {"explain", "--list"}} {
+			out, code := b.whynot(side{}, append(args, "good.json", "bad.json")...)
+			different := tc.host != good.Host || tc.os != good.OS || tc.arch != good.Arch
+			if !different {
+				if code != 0 || out != "No differences found.\n" {
+					t.Errorf("%v %+v: exit %d\n%q", args, tc, code, out)
+				}
+				continue
+			}
+			if code != 0 || strings.Contains(out, "No differences found") ||
+				strings.Contains(out, "good.json") || strings.Contains(out, "works") ||
+				!strings.HasPrefix(out, "Differences whynot cannot switch:\n  - machine: ") {
+				t.Errorf("%v %+v: exit %d\n%q", args, tc, code, out)
+			}
+		}
+	}
+	bad := Snapshot{Version: 1, Host: "box", OS: "darwin", Arch: "amd64", ExitCode: 1,
+		Context: Context{Argv: []string{"x"}, Env: map[string]string{"HOME": "/home/b"}}}
+	if _, err := bad.save(filepath.Join(b.dir, "bad.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"diff"}, {"explain", "--list"}} {
+		out, code := b.whynot(side{}, append(args, "good.json", "bad.json")...)
+		if code != 0 || !strings.Contains(out, "/home/a") || !strings.Contains(out, "/home/b") ||
+			!strings.Contains(out, "\nDifferences whynot cannot switch:\n  - machine: ") {
+			t.Errorf("%v different HOME: exit %d\n%q", args, code, out)
+		}
+	}
+	archBad := Snapshot{Version: 1, Host: "box", OS: "linux", Arch: "arm64", ExitCode: 1,
+		Context: Context{Argv: []string{"x"}, Env: map[string]string{"HOME": "/home/a"}}}
+	_, _, _, untested, _ := compare(good, archBad, "box", nil, false)
+	if !strings.Contains(strings.Join(untested, "\n"), "machine:") {
+		t.Errorf("compare raw=false arch-only diff: untested=%v", untested)
+	}
+}
+
 func TestPrintedValuesAreSafe(t *testing.T) {
-	if s := clean("a\033[31mb\x07", 50); strings.ContainsAny(s, "\033\x07") {
+	if s := clean("a\u001b[31mb\x07", 50); strings.ContainsAny(s, "\u001b\x07") {
 		t.Errorf("%q", s)
 	}
+	needsUnix(t, "quotes for a Unix shell")
 	if s := shellQuote("a'b c"); s != `'a'\''b c'` {
 		t.Error(s)
+	}
+}
+
+func TestExplainWithListNames(t *testing.T) {
+	t.Run("explain with pass and fail names finds cause", func(t *testing.T) {
+		t.Parallel()
+		b := newBox(t)
+		b.write("job.sh", `#!/bin/sh
+if [ -n "$TEST_VAR" ]; then
+    echo "works"
+    exit 0
+else
+    echo "fails"
+    exit 1
+fi
+`)
+
+		// Record both runs
+		b.whynot(side{env: []string{"TEST_VAR=1"}}, "record", "--", "./job.sh")
+		b.whynot(side{}, "record", "--", "./job.sh")
+
+		// Get names from list --json
+		out, _ := b.whynot(side{}, "list", "--json")
+		var recordings []struct {
+			ID       string `json:"id"`
+			ExitCode int    `json:"exit_code"`
+		}
+		if err := json.Unmarshal([]byte(out), &recordings); err != nil {
+			t.Fatalf("failed to parse list --json: %v", err)
+		}
+
+		var passName, failName string
+		for _, rec := range recordings {
+			if rec.ExitCode == 0 && passName == "" {
+				passName = rec.ID
+			} else if rec.ExitCode != 0 && failName == "" {
+				failName = rec.ID
+			}
+		}
+
+		// Test explain with names from list
+		out, code := b.whynot(side{}, "explain", "--yes", passName, failName)
+		if code != 0 {
+			t.Errorf("explain exit %d: %s", code, out)
+		}
+		if !strings.Contains(out, "TEST_VAR is not set where it fails") {
+			t.Errorf("expected clue about TEST_VAR, got: %s", out)
+		}
+	})
+
+	t.Run("explain with names in wrong order gives same answer", func(t *testing.T) {
+		t.Parallel()
+		b := newBox(t)
+		b.write("job.sh", `#!/bin/sh
+if [ -n "$TEST_VAR" ]; then
+    echo "works"
+    exit 0
+else
+    echo "fails"
+    exit 1
+fi
+`)
+
+		b.whynot(side{env: []string{"TEST_VAR=1"}}, "record", "--", "./job.sh")
+		b.whynot(side{}, "record", "--", "./job.sh")
+
+		out, _ := b.whynot(side{}, "list", "--json")
+		var recordings []struct {
+			ID       string `json:"id"`
+			ExitCode int    `json:"exit_code"`
+		}
+		json.Unmarshal([]byte(out), &recordings)
+
+		var passName, failName string
+		for _, rec := range recordings {
+			if rec.ExitCode == 0 && passName == "" {
+				passName = rec.ID
+			} else if rec.ExitCode != 0 && failName == "" {
+				failName = rec.ID
+			}
+		}
+
+		// Test with names in reverse order
+		out, code := b.whynot(side{}, "explain", "--yes", failName, passName)
+		if code != 0 {
+			t.Errorf("explain exit %d: %s", code, out)
+		}
+		if !strings.Contains(out, "TEST_VAR is not set where it fails") {
+			t.Errorf("expected clue about TEST_VAR, got: %s", out)
+		}
+	})
+
+	t.Run("explain with non-existent name exits with 2", func(t *testing.T) {
+		t.Parallel()
+		b := newBox(t)
+		b.write("job.sh", `#!/bin/sh
+if [ -n "$TEST_VAR" ]; then
+    echo "works"
+    exit 0
+else
+    echo "fails"
+    exit 1
+fi
+`)
+
+		// Record both runs first
+		b.whynot(side{env: []string{"TEST_VAR=1"}}, "record", "--", "./job.sh")
+		b.whynot(side{}, "record", "--", "./job.sh")
+
+		// Get a valid recording name
+		out, _ := b.whynot(side{}, "list", "--json")
+		var recordings []struct {
+			ID       string `json:"id"`
+			ExitCode int    `json:"exit_code"`
+		}
+		json.Unmarshal([]byte(out), &recordings)
+
+		var passName string
+		for _, rec := range recordings {
+			if rec.ExitCode == 0 && passName == "" {
+				passName = rec.ID
+				break
+			}
+		}
+
+		// Test explain with one valid and one non-existent name
+		out, code := b.whynot(side{}, "explain", "--yes", passName, "nonexistent-name")
+		if code != 2 {
+			t.Errorf("expected exit 2, got %d: %s", code, out)
+		}
+		if !strings.Contains(out, "no recording called") || !strings.Contains(out, "nonexistent-name") {
+			t.Errorf("expected error about nonexistent name, got: %s", out)
+		}
+	})
+
+	t.Run("list with no recordings exits with 0", func(t *testing.T) {
+		t.Parallel()
+		b := newBox(t)
+		out, code := b.whynot(side{}, "list", "--json")
+		if code != 0 {
+			t.Errorf("expected exit 0, got %d: %s", code, out)
+		}
+		var recordings []struct {
+			ID string `json:"id"`
+		}
+		json.Unmarshal([]byte(out), &recordings)
+		if len(recordings) != 0 {
+			t.Errorf("expected empty list, got %d recordings", len(recordings))
+		}
+	})
+}
+
+func TestPathHomeLiteral(t *testing.T) {
+	t.Parallel()
+
+	// Test that notes includes the warning about $HOME when PATH factor has $HOME in Bad (failing PATH)
+	factors := []Factor{
+		{
+			Kind: "env",
+			Name: "PATH",
+			Add:  []string{"/root/bin"},
+			Bad:  ptr(joinPath([]string{"/usr/bin", "/bin", "$HOME/bin"})),
+			Good: ptr(joinPath([]string{"/usr/bin", "/bin", "/root/bin"})),
+		},
+	}
+
+	notesOut := notes(factors, Result{}, Context{}, "", false)
+	foundWarning := false
+	for _, note := range notesOut {
+		if strings.Contains(note, "PATH holds the text") && strings.Contains(note, "$HOME") {
+			foundWarning = true
+			break
+		}
+	}
+	if !foundWarning {
+		t.Errorf("expected warning about $HOME in PATH, got: %v", notesOut)
+	}
+
+	// Test ${HOME} prefix
+	factors2 := []Factor{
+		{
+			Kind: "env",
+			Name: "PATH",
+			Add:  []string{"/root/bin"},
+			Bad:  ptr(joinPath([]string{"/usr/bin", "/bin", "${HOME}/bin"})),
+			Good: ptr(joinPath([]string{"/usr/bin", "/bin", "/root/bin"})),
+		},
+	}
+
+	notesOut2 := notes(factors2, Result{}, Context{}, "", false)
+	foundWarning2 := false
+	for _, note := range notesOut2 {
+		if strings.Contains(note, "PATH holds the text") && strings.Contains(note, "${HOME}") {
+			foundWarning2 = true
+			break
+		}
+	}
+	if !foundWarning2 {
+		t.Errorf("expected warning about ${HOME} in PATH, got: %v", notesOut2)
+	}
+
+	// Test ~ prefix
+	factors3 := []Factor{
+		{
+			Kind: "env",
+			Name: "PATH",
+			Add:  []string{"/root/bin"},
+			Bad:  ptr(joinPath([]string{"/usr/bin", "/bin", "~/bin"})),
+			Good: ptr(joinPath([]string{"/usr/bin", "/bin", "/root/bin"})),
+		},
+	}
+
+	notesOut3 := notes(factors3, Result{}, Context{}, "", false)
+	foundWarning3 := false
+	for _, note := range notesOut3 {
+		if strings.Contains(note, "PATH holds the text") && strings.Contains(note, "~/bin") {
+			foundWarning3 = true
+			break
+		}
+	}
+	if !foundWarning3 {
+		t.Errorf("expected warning about ~/bin in PATH, got: %v", notesOut3)
+	}
+
+	// Test $PATH prefix
+	factors4 := []Factor{
+		{
+			Kind: "env",
+			Name: "PATH",
+			Add:  []string{"/root/bin"},
+			Bad:  ptr(joinPath([]string{"/usr/bin", "/bin", "$PATH/bin"})),
+			Good: ptr(joinPath([]string{"/usr/bin", "/bin", "/root/bin"})),
+		},
+	}
+
+	notesOut4 := notes(factors4, Result{}, Context{}, "", false)
+	foundWarning4 := false
+	for _, note := range notesOut4 {
+		if strings.Contains(note, "PATH holds the text") && strings.Contains(note, "$PATH") {
+			foundWarning4 = true
+			break
+		}
+	}
+	if !foundWarning4 {
+		t.Errorf("expected warning about $PATH in PATH, got: %v", notesOut4)
+	}
+
+	// Test normal PATH without $HOME doesn't get warning
+	factors5 := []Factor{
+		{
+			Kind: "env",
+			Name: "PATH",
+			Add:  []string{"/home/user/bin"},
+			Bad:  ptr(joinPath([]string{"/usr/bin", "/bin"})),
+			Good: ptr(joinPath([]string{"/usr/bin", "/bin", "/home/user/bin"})),
+		},
+	}
+
+	notesOut5 := notes(factors5, Result{}, Context{}, "", false)
+	for _, note := range notesOut5 {
+		if strings.Contains(note, "PATH holds the text") {
+			t.Errorf("unexpected warning for normal PATH: %s", note)
+		}
+	}
+}
+
+// TestPathHomeLiteralExplained tests the full explain flow with a PATH containing $HOME.
+// It records a pass and a fail, runs explain, and checks the Why: line and the fix.
+func TestPathHomeLiteralExplained(t *testing.T) {
+	t.Parallel()
+	needsUnix(t, "programs without an extension")
+
+	b := newBox(t)
+	b.write("old/tool", "#!/bin/sh\nexit 1\n")
+	b.write("new/tool", "#!/bin/sh\nexit 0\n")
+	b.write("job.sh", "#!/bin/sh\ntool\n")
+	const why = "which cron does not replace"
+	for _, c := range []struct {
+		good, bad string
+		want      []string
+		warns     bool
+	}{
+		{"/usr/bin:/bin:@/new", "$HOME/bin:/usr/bin:/bin", []string{"export PATH=/usr/bin:/bin:@/new\n"}, true},
+		{"@/new:/usr/bin:/bin", "$HOME/bin:@/old:@/new:/usr/bin:/bin", []string{"PATH also has @/old where it fails", "export PATH=@/new:/usr/bin:/bin\n"}, true},
+		{"/usr/bin:/bin:@/new", "/usr/bin:/bin", []string{"export PATH=/usr/bin:/bin:@/new\n"}, false},
+	} {
+		at := func(s string) string { return strings.ReplaceAll(s, "@", b.dir) }
+		b.whynot(side{env: []string{"PATH=" + at(c.good)}}, "record", "-o", "good.json", "--", "./job.sh")
+		b.whynot(side{env: []string{"PATH=" + at(c.bad)}}, "record", "-o", "bad.json", "--", "./job.sh")
+		out, code := b.whynot(side{}, "explain", "--yes", "good.json", "bad.json")
+		for _, w := range c.want {
+			if code != 0 || !strings.Contains(out, at(w)) {
+				t.Errorf("%s: exit %d, missing %q\n%s", c.bad, code, w, out)
+			}
+		}
+		if strings.Contains(out, why) != c.warns {
+			t.Errorf("%s: warning shown = %v, want %v\n%s", c.bad, !c.warns, c.warns, out)
+		}
 	}
 }

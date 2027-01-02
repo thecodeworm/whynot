@@ -1,15 +1,275 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"fmt"
+	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
+
+type shellFuzzProcess struct {
+	cmd    *exec.Cmd
+	stdin  io.WriteCloser
+	out    *bufio.Reader
+	stderr *synchronizedBuffer
+	mu     sync.Mutex
+}
+
+type synchronizedBuffer struct {
+	mu sync.Mutex
+	bytes.Buffer
+}
+
+func (b *synchronizedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.Write(p)
+}
+
+func (b *synchronizedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.String()
+}
+
+func startShellFuzzProcess(path string) (*shellFuzzProcess, error) {
+	cmd := exec.Command(path, "-s")
+	stderr := new(synchronizedBuffer)
+	cmd.Stderr = stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &shellFuzzProcess{cmd: cmd, stdin: stdin, out: bufio.NewReader(stdout), stderr: stderr}, nil
+}
+
+func (s *shellFuzzProcess) roundTrip(script string, values []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	writeDone := make(chan error, 1)
+	readDone := make(chan error, 1)
+	go func() {
+		_, err := io.WriteString(s.stdin, "(\n"+script+"\n)\nprintf '__whynot_fuzz_end__\\000';\n")
+		writeDone <- err
+	}()
+	go func() {
+		readDone <- s.readResponse(values)
+	}()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	var writeErr, readErr error
+	for writeDone != nil || readDone != nil {
+		select {
+		case writeErr = <-writeDone:
+			writeDone = nil
+			if writeErr != nil {
+				_ = s.cmd.Process.Kill()
+			}
+		case readErr = <-readDone:
+			readDone = nil
+			if readErr != nil {
+				_ = s.cmd.Process.Kill()
+			}
+		case <-timer.C:
+			if err := s.cmd.Process.Kill(); err != nil {
+				return fmt.Errorf("shell response timed out (kill shell: %v)", err)
+			}
+			return fmt.Errorf("shell response timed out")
+		}
+	}
+	if readErr != nil {
+		if output := strings.TrimSpace(s.stderr.String()); output != "" {
+			return fmt.Errorf("%w (shell stderr: %s)", readErr, output)
+		}
+		return readErr
+	}
+	return writeErr
+}
+
+func (s *shellFuzzProcess) readResponse(values []string) error {
+	var mismatch string
+	// Check the marker only after the expected values; it is valid data too.
+	for i := 0; i <= len(values); i++ {
+		got, err := s.out.ReadBytes(0)
+		if err != nil {
+			return err
+		}
+		got = got[:len(got)-1]
+		if i == len(values) {
+			if string(got) != "__whynot_fuzz_end__" {
+				return fmt.Errorf("missing end marker: got %q", got)
+			}
+		} else if string(got) != values[i] && mismatch == "" {
+			mismatch = fmt.Sprintf("value %d: got %q, want %q", i, got, values[i])
+		}
+	}
+	if mismatch != "" {
+		return fmt.Errorf("%s", mismatch)
+	}
+	return nil
+}
+
+func (s *shellFuzzProcess) close() error {
+	closeErr := s.stdin.Close()
+	waitErr := s.cmd.Wait()
+	if closeErr != nil {
+		return closeErr
+	}
+	return waitErr
+}
+
+func TestShellFuzzRoundTripLargeBatch(t *testing.T) {
+	needsUnix(t, "sh")
+	path, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("sh is unavailable")
+	}
+	process, err := startShellFuzzProcess(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := process.close(); err != nil {
+			t.Errorf("close sh fuzz shell: %v", err)
+		}
+	})
+	values := []string{"__whynot_fuzz_end__"}
+	var script strings.Builder
+	script.WriteString("printf '%s\\000' ")
+	script.WriteString(shellQuote(values[0]))
+	script.WriteString(";\n")
+	for range 64 {
+		value := strings.Repeat("x", longestCopy)
+		values = append(values, value)
+		script.WriteString("printf '%s\\000' ")
+		script.WriteString(shellQuote(value))
+		script.WriteString(";\n")
+	}
+	if err := process.roundTrip(script.String(), values); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// FuzzShellValue batches NUL-separated values through each available shell.
+// It starts with TestShellValue's cases and skips intentional placeholders.
+func FuzzShellValue(f *testing.F) {
+	needsUnix(f, "sh")
+	f.Add([]byte(strings.Join([]string{"plain", "", "a b", "it's", "one\ntwo", "tab\tand \\n 50%\n'x'", "\n", "ends\n\n", "caf\xe9", "\x1b[31mred", "a\u202eb\u00a0", "日本\n語", "$(x) `y` $z\n!", "-\xe30", "+\x01", "=RR", "__whynot_fuzz_end__", strings.Repeat("x", 3000)}, "\x00")))
+	const maxBatchValues = 8
+	shells := make(map[string]*shellFuzzProcess)
+	for _, sh := range []string{"sh", "bash", "zsh"} {
+		path, err := exec.LookPath(sh)
+		if err != nil {
+			continue
+		}
+		process, err := startShellFuzzProcess(path)
+		if err != nil {
+			f.Fatalf("start %s for fuzzing: %v", sh, err)
+		}
+		shells[sh] = process
+	}
+	defer func() {
+		for sh, process := range shells {
+			if err := process.close(); err != nil {
+				f.Errorf("close %s fuzz shell: %v", sh, err)
+			}
+		}
+	}()
+	lastBatch := make(map[string][]byte)
+	f.Fuzz(func(t *testing.T, batch []byte) {
+		if len(batch) > maxBatchValues*longestCopy {
+			batch = batch[:maxBatchValues*longestCopy]
+		}
+		values := strings.Split(string(batch), "\x00")
+		valid := values[:0]
+		for _, v := range values {
+			if len(valid) == maxBatchValues {
+				break
+			}
+			if len(v) > longestCopy {
+				continue
+			}
+			valid = append(valid, v)
+		}
+		for _, sh := range []string{"sh", "bash", "zsh"} {
+			process, ok := shells[sh]
+			if !ok {
+				continue
+			}
+			var script strings.Builder
+			var want []string
+			for _, v := range valid {
+				text, note := shellValue(v)
+				if text == missing || note == tooLong || len(text) > longestCopy || (note == needsBash && sh == "sh") {
+					continue
+				}
+				if !printable(text) {
+					t.Errorf("%q: %q can change a terminal", v, text)
+				}
+				script.WriteString("export V=")
+				script.WriteString(text)
+				script.WriteString("; printf '%s\\000' \"$V\";\n")
+				want = append(want, v)
+			}
+			if script.Len() == 0 {
+				continue
+			}
+			if err := process.roundTrip(script.String(), want); err != nil {
+				t.Fatalf("%s: batch round-trip failed for input %q (previous input %q): %v", sh, batch, lastBatch[sh], err)
+			}
+			lastBatch[sh] = append(lastBatch[sh][:0], batch...)
+		}
+	})
+}
+
+// FuzzCrontabValue starts with the values that normal tests cover. cron does
+// not need to be running: a quoted line is read by removing matching outer
+// quotes, while an unquoted line keeps all of its characters.
+func FuzzCrontabValue(f *testing.F) {
+	for _, v := range []string{"a b", "50%", "it's \"ok\"", "a # b", `a\`, "", "  x", `"a" b`, "'a'", "x ", "a\nb", "\tx", `"it's"`} {
+		f.Add(v)
+	}
+	f.Fuzz(func(t *testing.T, v string) {
+		if strings.IndexByte(v, 0) >= 0 {
+			return
+		}
+		line, ok := crontabValue(v)
+		if !ok {
+			return
+		}
+		if strings.ContainsAny(line, "\r\n") {
+			t.Errorf("%q: line %q has a line break", v, line)
+		}
+		read := line
+		if len(read) >= 2 && ((read[0] == '"' && read[len(read)-1] == '"') || (read[0] == '\'' && read[len(read)-1] == '\'')) {
+			read = read[1 : len(read)-1]
+		}
+		if read != v {
+			t.Errorf("%q: line %q reads back %q", v, line, read)
+		}
+	})
+}
 
 // What a person copies has to hold the same value.
 func TestShellValue(t *testing.T) {
-	for _, v := range []string{"plain", "", "a b", "it's", "one\ntwo", "tab\tand \\n 50%\n'x'", "\n", "ends\n\n", "caf\xe9", "\x1b[31mred", "a\u202eb\u00a0", "日本\n語", "$(x) `y` $z\n!"} {
+	needsUnix(t, "sh")
+	for _, v := range []string{"plain", "", "a b", "it's", "one\ntwo", "tab\tand \\n 50%\n'x'", "\n", "ends\n\n", "caf\xe9", "\x1b[31mred", "a\u202eb\u00a0", "日本\n語", "$(x) `y` $z\n!", "-\xe30", "+\x01", "=RR"} {
 		text, note := shellValue(v)
 		if !printable(text) {
 			t.Errorf("%q: %q can change a terminal", v, text)
@@ -52,6 +312,7 @@ func TestCrontabValue(t *testing.T) {
 }
 
 func TestFixesForUnusualValues(t *testing.T) {
+	needsUnix(t, "lines for a Unix shell")
 	long := strings.Repeat("x", 3000)
 	for _, c := range []struct {
 		name, value, place, want string
@@ -169,6 +430,7 @@ func TestSameSetupIsTried(t *testing.T) {
 }
 
 func TestClueOnlyNamesPrograms(t *testing.T) {
+	needsUnix(t, "ls")
 	f := failing{code: 1, c: Context{Cwd: "/", Env: map[string]string{"PATH": "/usr/bin:/bin"}}}
 	for output, want := range map[string]string{
 		"user sam: not found":                     "",
@@ -188,6 +450,7 @@ func TestClueOnlyNamesPrograms(t *testing.T) {
 }
 
 func TestBashClue(t *testing.T) {
+	needsUnix(t, "sh")
 	b := newBox(t)
 	b.write("bash.sh", "#!/bin/bash\n")
 	b.write("env.sh", "#!/usr/bin/env bash\n")
@@ -208,12 +471,57 @@ func TestBashClue(t *testing.T) {
 		{[]string{"./tool.py"}, "", sure, "Use `bash` there"},
 		{nil, "[[ 1 ]]", sure, "bash -c"},
 		{nil, "", sure, "If it is there already"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: exec: -a: not found", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: a+=b: not found", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: disown: not found", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: compgen: not found", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: coproc: not found", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 2: Syntax error: Bad for loop variable", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 3: wait: Illegal option -n", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 4: read: Illegal option -s", "Try `#!/bin/bash`"},
+		{[]string{"./plain.sh"}, "", "job.sh: 1: faketool: not found", ""},
 	} {
 		f := newFailing(Context{Argv: c.argv, Script: c.script, Cwd: b.dir, Env: map[string]string{"PATH": "/usr/bin:/bin"}}, 2)
 		got := bashClue(c.output, f)
 		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%v %q, %q: got %q", c.argv, c.script, c.output, got)
 		}
+	}
+	// bashClue stays silent for a real program name; the full clue must still name it.
+	f := newFailing(Context{Argv: []string{"./plain.sh"}, Cwd: b.dir, Env: map[string]string{"PATH": "/usr/bin:/bin"}}, 127)
+	if got := clue("job.sh: 1: faketool: not found", f); !strings.Contains(got, "`faketool`") {
+		t.Errorf("full clue: got %q", got)
+	}
+}
+
+func TestColorOutput(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	run := func(s side) string {
+		t.Helper()
+		out, code := b.whynot(s, "cron", "--yes", "--", "true")
+		if code != 0 || !strings.Contains(out, "It works") {
+			t.Fatalf("exit %d: %q", code, out)
+		}
+		return out
+	}
+
+	// Match only codes ending in m. The progress line uses ESC[K.
+	color := regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	tty := run(side{tty: true})
+	plain := run(side{tty: true, env: []string{"NO_COLOR=1"}})
+	pipe := run(side{})
+	if !color.MatchString(tty) {
+		t.Errorf("expected color in a terminal: %q", tty)
+	}
+	if color.MatchString(plain) {
+		t.Errorf("unexpected color with NO_COLOR=1: %q", plain)
+	}
+	if color.MatchString(pipe) {
+		t.Errorf("unexpected color in a pipe: %q", pipe)
+	}
+	if stripped := color.ReplaceAllString(tty, ""); stripped != plain {
+		t.Errorf("NO_COLOR changed the output: got %q, want %q", plain, stripped)
 	}
 }
 
@@ -338,5 +646,191 @@ func TestLocaleWarningDoesNotHideRecordedClue(t *testing.T) {
 	out, code := b.whynot(side{}, "explain", "--yes")
 	if code != 3 || !strings.Contains(out, "A clue, not proven: `faketool`") {
 		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+func TestGoodFailsCommandHints(t *testing.T) {
+	needsUnix(t, "programs without an extension")
+	dir := t.TempDir()
+	emptyPath := filepath.Join(dir, "empty-path")
+	if err := os.Mkdir(emptyPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	script := filepath.Join(dir, "backup.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		ctx  Context
+		want string
+		not  string
+	}{
+		{
+			name: "local executable",
+			ctx: Context{
+				Argv: []string{"backup.sh"},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			want: "`backup.sh` is in this folder. Run it as `./backup.sh`.",
+		},
+		{
+			name: "alias or function",
+			ctx: Context{
+				Argv: []string{"ll"},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			want: "If `ll` is an alias or a function, only your own shell knows it.",
+		},
+		{
+			name: "explicit script path",
+			ctx: Context{
+				Argv: []string{"./backup.sh"},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			not: "only your own shell knows it",
+		},
+
+		{
+			name: "missing relative Unix path",
+			ctx: Context{
+				Argv: []string{"./missing.sh"},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			not: "only your own shell knows it",
+		},
+		{
+			name: "missing relative Windows path",
+			ctx: Context{
+				Argv: []string{`.\missing.ps1`},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			not: "only your own shell knows it",
+		},
+		{
+			name: "absolute Windows backslash path",
+			ctx: Context{
+				Argv: []string{`C:\scripts\missing.ps1`},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			not: "only your own shell knows it",
+		},
+		{
+			name: "absolute Windows slash path",
+			ctx: Context{
+				Argv: []string{`C:/scripts/missing.ps1`},
+				Cwd:  dir,
+				Env:  map[string]string{"PATH": emptyPath},
+			},
+			not: "only your own shell knows it",
+		},
+		{
+			name: "shell command",
+			ctx: Context{
+				Script: "ll",
+				Cwd:    dir,
+				Env:    map[string]string{"PATH": emptyPath, "SHELL": "/bin/sh"},
+			},
+			not: "only your own shell knows it",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var out strings.Builder
+			p := printer{w: &out}
+			p.report(Report{
+				Status:  "good-fails",
+				Failed:  tt.ctx,
+				Failure: Result{Code: 127, Output: "ll: command not found"},
+			}, 127, "")
+
+			got := out.String()
+			if tt.want != "" && !strings.Contains(got, tt.want) {
+				t.Errorf("output does not contain %q:\n%s", tt.want, got)
+			}
+			if tt.not != "" && strings.Contains(got, tt.not) {
+				t.Errorf("output unexpectedly contains %q:\n%s", tt.not, got)
+			}
+		})
+	}
+}
+
+func TestLongErrorLineKeepsItsReason(t *testing.T) {
+	long := "/tmp/" + strings.Repeat("é", 200) + "/tool: cannot run this program"
+	got := lastLines(long, 5)
+	if !strings.HasPrefix(got, "  | /tmp/é") || !strings.HasSuffix(got, "/tool: cannot run this program") {
+		t.Errorf("an end of the line was cut off: %q", got)
+	}
+	if n := utf8.RuneCountInString(got); n != len("  | ")+150+len("...") {
+		t.Errorf("%d characters: %q", n, got)
+	}
+	if got := lastLines("tool: a\x1bb", 5); got != "  | tool: a?b" {
+		t.Errorf("a short line changed: %q", got)
+	}
+}
+
+// TestLongValuesThatDifferLookDifferent checks that two values whose difference
+// is past the cut still look different, in diff and in explain, and that a long
+// secret stays hidden.
+func TestLongValuesThatDifferLookDifferent(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write("job.sh", "#!/bin/sh\n[ \"$API_URL\" = https://api.example.com/v1/regions/europe ]\n")
+
+	good := side{env: []string{"API_URL=https://api.example.com/v1/regions/europe"}}
+	if out, code := b.whynot(good, "record", "-o", "g.json", "--", "./job.sh"); code != 0 {
+		t.Fatal(out)
+	}
+	bad := side{env: []string{"API_URL=https://api.example.com/v1/regions/america"}}
+	b.whynot(bad, "record", "-o", "b.json", "--", "./job.sh") // it fails there, which is the point
+
+	out, code := b.whynot(side{}, "diff", "g.json", "b.json")
+	if code != 0 || !strings.Contains(out, "regions/europe") || !strings.Contains(out, "regions/america") {
+		t.Errorf("exit %d, diff must tell the two values apart\n%s", code, out)
+	}
+
+	out, code = b.whynot(side{}, "explain", "--yes", "g.json", "b.json")
+	if code != 0 || !strings.Contains(out, "regions/europe") || !strings.Contains(out, "regions/america") {
+		t.Errorf("exit %d, explain must tell the two values apart\n%s", code, out)
+	}
+
+	// A secret that differs only at the end must stay hidden.
+	b.write("job.sh", "#!/bin/sh\n[ \"$API_TOKEN\" = sk-live-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1 ]\n")
+	secret := func(tail string) side {
+		return side{env: []string{"API_TOKEN=sk-live-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" + tail}}
+	}
+	b.whynot(secret("1"), "record", "-o", "sg.json", "--", "./job.sh")
+	b.whynot(secret("2"), "record", "-o", "sb.json", "--", "./job.sh")
+	for _, args := range [][]string{{"diff", "sg.json", "sb.json"}, {"explain", "--yes", "sg.json", "sb.json"}} {
+		if out, _ := b.whynot(side{}, args...); strings.Contains(out, "sk-live") {
+			t.Errorf("%s printed the secret\n%s", args[0], out)
+		}
+	}
+	if out, _ := b.whynot(side{}, "explain", "--yes", "sg.json", "sb.json"); !strings.Contains(out, "hidden") {
+		t.Errorf("explain must say the value is hidden\n%s", out)
+	}
+}
+
+// TestShortValuesLookAsTheyDo checks that a short value is printed whole.
+func TestShortValuesLookAsTheyDo(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.write("job.sh", "#!/bin/sh\n[ \"$REGION\" = eu-west-1 ]\n")
+	if out, code := b.whynot(side{env: []string{"REGION=eu-west-1"}}, "record", "-o", "g.json", "--", "./job.sh"); code != 0 {
+		t.Fatal(out)
+	}
+	b.whynot(side{env: []string{"REGION=us-east-1"}}, "record", "-o", "b.json", "--", "./job.sh")
+	out, code := b.whynot(side{}, "diff", "g.json", "b.json")
+	if code != 0 || !strings.Contains(out, "eu-west-1") || !strings.Contains(out, "us-east-1") {
+		t.Errorf("exit %d, short values must print whole\n%s", code, out)
 	}
 }

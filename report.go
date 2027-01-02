@@ -12,8 +12,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"golang.org/x/term"
 )
 
 type printer struct {
@@ -22,7 +20,7 @@ type printer struct {
 }
 
 func newPrinter(f *os.File) printer {
-	return printer{f, term.IsTerminal(int(f.Fd())) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"}
+	return printer{f, isTerminal(f) && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb" && readsEscapes(f)}
 }
 
 func (p printer) style(code, s string) string {
@@ -58,13 +56,6 @@ var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 var plainWord = regexp.MustCompile(`^[\w@%+=:,./-]+$`)
 
-func shellQuote(s string) string {
-	if plainWord.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // longestCopy is how much of a value goes in a line to copy. One that is cut
 // short would be wrong without looking wrong.
 const longestCopy = 2000
@@ -90,7 +81,20 @@ func shellValue(s string) (text, note string) {
 		return shellQuote(s), ""
 	}
 	start, end, quote, percent := `"$(printf '`, `')"`, `'\''`, "%%"
-	if strings.HasSuffix(s, "\n") { // which $(...) would take off
+	ansiC := strings.HasPrefix(s, "-")
+	if !ansiC {
+		for i := 0; i < len(s); {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			if r == utf8.RuneError && size == 1 && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9' {
+				ansiC = true
+				break
+			}
+			i += size
+		}
+	}
+	if ansiC { // an octal escape next to a digit or leading minus needs ANSI-C quoting
+		start, end, quote, percent, note = "$'", "'", `\'`, "%", needsBash
+	} else if strings.HasSuffix(s, "\n") { // which $(...) would take off
 		start, end, quote, percent, note = "$'", "'", `\'`, "%", needsBash
 	}
 	var b strings.Builder
@@ -133,6 +137,67 @@ func (f Factor) show(v *string) string {
 	return clean(*v, 70)
 }
 
+// shown reports whether show prints the value itself, rather than a word for
+// not set, empty or hidden.
+func (f Factor) shown(v *string) bool {
+	if v == nil || *v == "" {
+		return false
+	}
+	return !(f.Kind == "env" && (f.Hidden || *v == hiddenValue || isSecret(f.Name, *v)))
+}
+
+// showPair returns both values of a factor, short enough for the place they are
+// printed in. When the two would be cut to the same text although they differ,
+// it keeps the part where they differ instead, so they never look the same.
+func (f Factor) showPair(limit int) (good, bad string) {
+	good, bad = clean(f.show(f.Good), limit), clean(f.show(f.Bad), limit)
+	if good != bad || !f.shown(f.Good) || !f.shown(f.Bad) {
+		return good, bad
+	}
+	return differ(*f.Good, *f.Bad, limit)
+}
+
+// differ shortens two values that look the same after cutting, keeping the part
+// where they differ. It works on runes, so no character is cut in half, and it
+// cleans the text first, because a value can come from another machine.
+func differ(a, b string, limit int) (string, string) {
+	if limit < 8 {
+		limit = 8
+	}
+	ra := []rune(clean(a, len([]rune(a))))
+	rb := []rune(clean(b, len([]rune(b))))
+	same := 0
+	for same < len(ra) && same < len(rb) && ra[same] == rb[same] {
+		same++
+	}
+	start := same - limit/3 // keep a little of what comes before the difference
+	if start < 0 {
+		start = 0
+	}
+	return window(ra, start, limit), window(rb, start, limit)
+}
+
+// window cuts r to at most limit runes from start, and marks what it left out.
+func window(r []rune, start, limit int) string {
+	prefix := ""
+	if start > 0 {
+		prefix = "..."
+	}
+	room := limit - len(prefix)
+	if room < 1 {
+		room = 1
+	}
+	end := start + room
+	if end > len(r) {
+		end = len(r)
+	}
+	s := prefix + string(r[start:end])
+	if end < len(r) {
+		s += "..."
+	}
+	return s
+}
+
 // setup prints one place's settings, for the top of a CI log.
 func (p printer) setup(s Snapshot) {
 	c := s.Context
@@ -150,6 +215,10 @@ func (p printer) setup(s Snapshot) {
 		}
 	}
 	for _, r := range rows {
+		// Windows has nothing to say for some of these.
+		if s.OS == "windows" && (r[1] == "" || has([]string{"user", "umask", "open files"}, r[0])) {
+			continue
+		}
 		p.f("%-14s %s\n", r[0], clean(r[1], 400))
 	}
 	p.f("\n")
@@ -179,18 +248,26 @@ func (p printer) list(heads [2]string, factors []Factor, untested, unchecked []s
 		p.f("No differences found.\n")
 		return
 	}
-	p.f("%s %s %s\n", pad("", 24), p.bold(pad(heads[0], 34)), p.bold(heads[1]))
-	for _, f := range factors {
-		if f.Name == "PATH" && f.Good != nil && f.Bad != nil {
-			g, b := strings.Split(*f.Good, ":"), strings.Split(*f.Bad, ":")
-			p.f("%s %s %s\n", pad("PATH", 24), pad(fmt.Sprintf("%d folders", len(g)), 34), fmt.Sprintf("%d folders", len(b)))
-			p.only(heads[0], g, b)
-			p.only(heads[1], b, g)
-			continue
+	if len(factors) > 0 {
+		p.f("%s %s %s\n", pad("", 24), p.bold(pad(heads[0], 34)), p.bold(heads[1]))
+		for _, f := range factors {
+			if f.Name == "PATH" && f.Good != nil && f.Bad != nil {
+				g, b := f.dirs()
+				p.f("%s %s %s\n", pad("PATH", 24), pad(fmt.Sprintf("%d folders", len(g)), 34), fmt.Sprintf("%d folders", len(b)))
+				p.only(heads[0], g, b)
+				p.only(heads[1], b, g)
+				p.samePlaces(heads, g, b)
+				continue
+			}
+			good, bad := f.showPair(30)
+			p.f("%s %s %s\n", pad(clean(f.Name, 20), 24), pad(good, 34), bad)
 		}
-		p.f("%s %s %s\n", pad(clean(f.Name, 20), 24), pad(clean(f.show(f.Good), 30), 34), clean(f.show(f.Bad), 30))
 	}
-	p.untested(untested)
+	heading := "Differences whynot cannot switch"
+	if len(factors) > 0 {
+		heading = "\n" + heading
+	}
+	p.untested(heading, untested)
 	p.unchecked(unchecked)
 }
 
@@ -202,17 +279,65 @@ func (p printer) only(who string, a, b []string) {
 	}
 }
 
+// samePlaces says how two PATHs with the same folders differ: in order, or in
+// how many times a folder is listed. Folders that only one side has are shown
+// by only, so nothing is said here for them.
+func (p printer) samePlaces(heads [2]string, g, b []string) {
+	if slices.Equal(g, b) || !sameFolders(g, b) {
+		return
+	}
+	if slices.Equal(sorted(g), sorted(b)) { // each folder is listed as often on both sides
+		for i := range g {
+			if g[i] != b[i] {
+				p.f("  same folders, in a different order\n")
+				p.f("  folder %d: %s, but %s in %s\n", i+1, clean(g[i], 200), clean(b[i], 200), heads[1])
+				return
+			}
+		}
+	}
+	count := func(l []string, d string) (n int) {
+		for _, x := range l {
+			if x == d {
+				n++
+			}
+		}
+		return n
+	}
+	for _, d := range g {
+		if n, m := count(g, d), count(b, d); n != m {
+			p.f("  same folders, but %s is listed %s in %s and %s in %s\n", clean(d, 200), times(n), heads[0], times(m), heads[1])
+			return
+		}
+	}
+}
+
+func sorted(l []string) []string {
+	s := slices.Clone(l)
+	slices.Sort(s)
+	return s
+}
+
+func times(n int) string {
+	switch n {
+	case 1:
+		return "once"
+	case 2:
+		return "twice"
+	}
+	return fmt.Sprintf("%d times", n)
+}
+
 func (p printer) unchecked(u []string) {
 	if len(u) > 0 {
 		p.f("\nThese hold hidden values, so whynot could not tell if they differ:\n  %s\n", clean(strings.Join(u, ", "), 300))
 	}
 }
 
-func (p printer) untested(u []string) {
+func (p printer) untested(heading string, u []string) {
 	if len(u) == 0 {
 		return
 	}
-	p.f("\nDifferences whynot cannot test here:\n")
+	p.f("%s:\n", heading)
 	for _, s := range u {
 		p.f("  - %s\n", clean(s, 400))
 	}
@@ -222,13 +347,24 @@ func lastLines(s string, n int) string {
 	var out []string
 	for _, l := range strings.Split(strings.ReplaceAll(s, "\r", "\n"), "\n") {
 		if strings.TrimSpace(l) != "" {
-			out = append(out, "  | "+clean(l, 150))
+			out = append(out, "  | "+clipMiddle(l, 150))
 		}
 	}
 	if len(out) > n {
 		out = out[len(out)-n:]
 	}
 	return strings.Join(out, "\n")
+}
+
+// clipMiddle is clean for an error line. A long one often starts with a path and
+// ends with the reason, so it loses its middle and keeps both.
+func clipMiddle(s string, limit int) string {
+	r := []rune(clean(s, len(s)))
+	if len(r) <= limit {
+		return string(r)
+	}
+	head := limit / 3
+	return string(r[:head]) + "..." + string(r[len(r)-(limit-head):])
 }
 
 // folders names parts of PATH. An empty one means the current folder.
@@ -269,7 +405,7 @@ func (p printer) cause(f Factor, lost string, place string, script bool) string 
 	case f.Name == "PATH" && f.Kind == "env" && len(f.Drop) > 0:
 		return "PATH also has " + folders(f.Drop) + " where it fails, so a different version of a program gets used"
 	case f.Kind == "env" && f.Name == "PATH" && f.Good != nil && f.Bad != nil:
-		g, b := strings.Split(*f.Good, ":"), strings.Split(*f.Bad, ":")
+		g, b := f.dirs()
 		if sameFolders(g, b) {
 			return "PATH lists folders in a different order, so a different version of a program gets used"
 		}
@@ -279,16 +415,19 @@ func (p printer) cause(f Factor, lost string, place string, script bool) string 
 	case f.Kind == "env" && f.Good == nil:
 		return fmt.Sprintf("%s is set where it fails (%s), but not where it works", f.Name, f.show(f.Bad))
 	case f.Kind == "env":
-		return fmt.Sprintf("%s is %s where it fails, but %s where it works", f.Name, f.show(f.Bad), f.show(f.Good))
+		good, bad := f.showPair(70)
+		return fmt.Sprintf("%s is %s where it fails, but %s where it works", f.Name, bad, good)
 	case f.Kind == "cwd":
-		return fmt.Sprintf("it runs in %s instead of %s", f.show(f.Bad), f.show(f.Good))
+		good, bad := f.showPair(400)
+		return fmt.Sprintf("it runs in %s instead of %s", bad, good)
 	case f.Kind == "tty":
 		if strings.HasPrefix(*f.Bad, "no") {
 			return "there is no terminal where it fails, and the command needs one"
 		}
 		return fmt.Sprintf("the terminal is different (%s, but %s where it works)", *f.Bad, *f.Good)
 	}
-	return fmt.Sprintf("%s is %s where it fails, but %s where it works", f.Name, f.show(f.Bad), f.show(f.Good))
+	good, bad := f.showPair(70)
+	return fmt.Sprintf("%s is %s where it fails, but %s where it works", f.Name, bad, good)
 }
 
 // fix suggests a change in the format the failing place uses.
@@ -304,6 +443,9 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 	}
 	if f.Name == "PATH" && f.Kind == "env" {
 		value = fixed.Env["PATH"]
+	}
+	if s := systemFix(f, place, value); s != "" {
+		return s
 	}
 	switch f.Kind {
 	case "env":
@@ -408,6 +550,18 @@ func envFix(f Factor, place, value, lost string, fixed Context) string {
 		return inScript("BusyBox cron, as on Alpine, takes no variables in a crontab")
 	case "ssh":
 		return "add this line near the top of the script, since ssh does not load all of .bashrc or .zshrc:\n       " + export + note
+	case "sudo":
+		if f.Name == "PATH" {
+			what := "the program"
+			if lost != "" {
+				what = "`" + lost + "`"
+			}
+			return "use the full path of " + what + ", because sudo can reset PATH when sudoers sets `secure_path` (`--preserve-env=PATH` does not override it)"
+		}
+		if secret {
+			return "set it inside the script, or pass it with `sudo --preserve-env=" + f.Name + " ...` (requires `SETENV` in sudoers)"
+		}
+		return "set it near the top of the script:\n       " + export + "   (or `sudo --preserve-env=" + f.Name + " ...` if sudoers allows `SETENV`, or `sudo " + f.Name + "=" + quoted + " ...`)" + note
 	case "github", "clean-ci":
 		if f.Name == "SHELL" && fixed.Script != "" {
 			// A step does not look at the SHELL variable.
@@ -490,6 +644,10 @@ func crontabValue(v string) (line string, ok bool) {
 }
 
 func (p printer) report(r Report, recordedExit int, recordedErr string) {
+	if r.BadPlace == "sudo" && r.works(recordedExit) {
+		p.f("The command passed in the simulated sudo environment (%s).\n", runs(r.Runs))
+		return
+	}
 	switch r.Status {
 	case "found":
 		lost := lostProgram(r.Failure.Output, r.Fixed)
@@ -551,6 +709,9 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 		} else {
 			p.f("The command fails here too, so there is nothing to compare against.\n")
 			p.f("Get it working here first.\n")
+			if hint := commandHint(r.Failed); hint != "" {
+				p.f("%s\n", hint)
+			}
 		}
 		if r.Detail != "" {
 			p.f("  %s\n", clean(r.Detail, 200))
@@ -582,6 +743,27 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 	case "stopped":
 		p.f("Stopped after %d runs.\n", r.Runs)
 	}
+	if c := r.reportClue(recordedExit, recordedErr); c != "" {
+		p.f("\nA clue, not proven: %s\n", c)
+	}
+	for i, s := range r.Odd {
+		if i == 0 {
+			p.f("\nNot proven, but look at this:\n")
+		}
+		p.f("  %s\n", clean(s, 300))
+	}
+	if r.Script != "" {
+		p.f("\nTo find common mistakes in the script:  shellcheck %s\n", clean(shellQuote(r.Script), 300))
+	}
+	p.untested("\nDifferences whynot cannot test here", r.Untested)
+	p.unchecked(r.Unchecked)
+}
+
+// Keep unproven hints separate from the causes established by test runs.
+func (r Report) reportClue(recordedExit int, recordedErr string) string {
+	if r.Status == "found" || r.Status == "needs-input" || r.works(recordedExit) {
+		return ""
+	}
 	c := ""
 	if f := newFailing(r.Failed, r.Failure.Code); r.Status == "bad-passes" { // it only failed when it was recorded
 		f.code = recordedExit
@@ -598,20 +780,7 @@ func (p printer) report(r Report, recordedExit int, recordedErr string) {
 			c = localeWarningClue(r.Failure.Output)
 		}
 	}
-	if c != "" {
-		p.f("\nA clue, not proven: %s\n", c)
-	}
-	for i, s := range r.Odd {
-		if i == 0 {
-			p.f("\nNot proven, but look at this:\n")
-		}
-		p.f("  %s\n", clean(s, 300))
-	}
-	if r.Script != "" {
-		p.f("\nTo find common mistakes in the script:  shellcheck %s\n", clean(shellQuote(r.Script), 300))
-	}
-	p.untested(r.Untested)
-	p.unchecked(r.Unchecked)
+	return c
 }
 
 func runs(n int) string {
@@ -632,4 +801,29 @@ func (p printer) about(notes []string) {
 	for _, n := range notes {
 		p.f("\nNote: %s\n", clean(n, 2000))
 	}
+}
+
+// commandHint explains why a bare command may not be found.
+func commandHint(c Context) string {
+	argv := c.argv()
+	if len(argv) == 0 {
+		return ""
+	}
+
+	name := argv[0]
+	if name == "" || strings.ContainsAny(name, `/\\`) {
+		return ""
+	}
+
+	_, _, err := findProgram(name, c)
+	if err == nil || !strings.HasSuffix(err.Error(), ": command not found") {
+		return ""
+	}
+
+	displayName := clean(name, 100)
+	if executable(filepath.Join(c.Cwd, name)) {
+		return fmt.Sprintf("`%s` is in this folder. Run it as `./%s`.", displayName, displayName)
+	}
+
+	return fmt.Sprintf("If `%s` is an alias or a function, only your own shell knows it. Give whynot the command that it stands for.", displayName)
 }

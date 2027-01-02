@@ -6,6 +6,44 @@ import (
 	"testing"
 )
 
+// FuzzCrontabLine starts with the cases normal cron tests cover. For vixie and
+// cronie, fixing the first bare percent must remove every later cut and leave
+// the code cron would run unchanged.
+func FuzzCrontabLine(f *testing.F) {
+	for _, code := range []string{
+		`echo hi`,
+		`date +\%F`,
+		`date +%Y > r2; echo second`,
+		`cat > r4 %one%two\%x`,
+		`cat >r1 -A - x\\%y`,
+		`echo 'p\\\\%in'`,
+		`echo 'a\\\%b' c\d`,
+		`%`,
+		`echo 'a\\b' 50\%`,
+		`echo 'a\\b' % x`,
+	} {
+		f.Add(code)
+	}
+	f.Fuzz(func(t *testing.T, code string) {
+		if strings.IndexByte(code, 0) >= 0 {
+			return
+		}
+		for _, cron := range []string{"vixie", "cronie"} {
+			full, cut := crontabLine(code, cron)
+			if cut == nil {
+				continue
+			}
+			fixedFull, fixedCut := crontabLine(cut.Fix, cron)
+			if fixedCut != nil {
+				t.Errorf("%s: %q fix %q is still cut: %+v", cron, code, cut.Fix, fixedCut)
+			}
+			if fixedFull != full {
+				t.Errorf("%s: %q fix %q runs %q, want %q", cron, code, cut.Fix, fixedFull, full)
+			}
+		}
+	})
+}
+
 // The expected values are what cron did with these lines on Debian 13 and
 // Ubuntu 24.04, where it turns \\ into \.
 func TestCrontabLine(t *testing.T) {

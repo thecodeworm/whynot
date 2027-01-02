@@ -8,6 +8,7 @@ import (
 
 // How macOS, Debian, Alpine, Python, Node and zsh word it.
 func TestMissingClue(t *testing.T) {
+	needsUnix(t, "links that anyone may make")
 	b := newBox(t)
 	b.write("real/file", "")
 	for link, to := range map[string]string{"dead": "/no/such/target", "odd": "/no/`x`", "good": "real", "deaddir": "gone"} {

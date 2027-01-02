@@ -48,3 +48,41 @@ func TestSudoIsShown(t *testing.T) {
 		t.Errorf("exit %d\n%s", code, out)
 	}
 }
+
+func TestDetectPlaceSudo(t *testing.T) {
+	if got := detectPlace(map[string]string{"SUDO_COMMAND": "/tmp/r.sh"}); got != "sudo" {
+		t.Fatalf("detectPlace(SUDO_COMMAND) = %q, want %q", got, "sudo")
+	}
+	if got := detectPlace(map[string]string{"SSH_CONNECTION": "1.2.3.4 22 5.6.7.8 22"}); got != "ssh" {
+		t.Fatalf("detectPlace(SSH_CONNECTION) = %q, want %q", got, "ssh")
+	}
+	// Cron keeps precedence even when a cron job runs sudo.
+	if got := detectPlace(map[string]string{"CI": "true", "SUDO_COMMAND": "/tmp/r.sh"}); got != "ci" {
+		t.Fatalf("detectPlace(CI + SUDO_COMMAND) = %q, want %q", got, "ci")
+	}
+}
+
+func TestSudoEnvFix(t *testing.T) {
+	needsUnix(t, "lines for a Unix shell")
+	strp := func(s string) *string { return &s }
+
+	region := Factor{Kind: "env", Name: "REGION", Good: strp("eu"), Bad: nil}
+	got := fix(region, "sudo", Context{}, "")
+	if !strings.Contains(got, "export REGION=eu") || !strings.Contains(got, "sudo --preserve-env=REGION") || !strings.Contains(got, "SETENV") || !strings.Contains(got, "sudo REGION=eu") || strings.Contains(got, "ssh") {
+		t.Fatalf("REGION sudo fix = %q", got)
+	}
+
+	pathFactor := Factor{Kind: "env", Name: "PATH", Good: strp("/custom/bin:/usr/bin"), Bad: strp("/usr/bin"), Add: []string{"/custom/bin"}}
+	gotPath := fix(pathFactor, "sudo", Context{}, "mytool")
+	if !strings.Contains(gotPath, "full path") || !strings.Contains(gotPath, "can reset PATH") || !strings.Contains(gotPath, "secure_path") || !strings.Contains(gotPath, "mytool") {
+		t.Fatalf("PATH sudo fix = %q", gotPath)
+	}
+
+	// Secret values must never appear in the suggested command.
+	const secretVal = "super-secret-token-xyz-123"
+	tok := Factor{Kind: "env", Name: "API_TOKEN", Good: strp(secretVal), Bad: nil, Hidden: true}
+	gotSecret := fix(tok, "sudo", Context{}, "")
+	if strings.Contains(gotSecret, secretVal) || !strings.Contains(gotSecret, "--preserve-env=API_TOKEN") || !strings.Contains(gotSecret, "SETENV") {
+		t.Fatalf("secret sudo fix = %q", gotSecret)
+	}
+}

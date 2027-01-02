@@ -31,6 +31,53 @@ func TestHelpAndTyposNeverDelete(t *testing.T) {
 		t.Errorf("clean: exit %d, %d recordings left", code, count())
 	}
 }
+func TestUnknownCommandSuggestions(t *testing.T) {
+	b := newBox(t)
+
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{"recrod", "record"},
+		{"crn", "cron"},
+		{"explian", "explain"},
+	}
+
+	for _, tt := range tests {
+		out, code := b.whynot(side{}, tt.input)
+
+		if code != 2 {
+			t.Errorf("%s: expected exit code 2, got %d", tt.input, code)
+		}
+
+		if !strings.Contains(out, "Did you mean '"+tt.want+"'?") {
+			t.Errorf("%s: expected suggestion %q\n%s", tt.input, tt.want, out)
+		}
+	}
+}
+
+func TestUnknownCommandWithoutSuggestion(t *testing.T) {
+	b := newBox(t)
+
+	for _, input := range []string{
+		"./backup.sh",
+		"ls",
+		"git",
+		"test",
+		"bash",
+		"",
+	} {
+		out, code := b.whynot(side{}, input)
+
+		if code != 2 {
+			t.Errorf("%q: expected exit code 2, got %d", input, code)
+		}
+
+		if strings.Contains(out, "Did you mean") {
+			t.Errorf("%q: unexpected suggestion:\n%s", input, out)
+		}
+	}
+}
 
 func TestHelpForEveryCommand(t *testing.T) {
 	for _, name := range strings.Fields(commandWords) {
@@ -79,6 +126,23 @@ func TestJSON(t *testing.T) {
 	if strings.Contains(out, "hunter2") {
 		t.Error("secret printed")
 	}
+	if a.Clue != "" || a.OddCharacters == nil || len(a.OddCharacters) != 0 {
+		t.Errorf("expected no hints: %s", out)
+	}
+
+	b.write("missing.sh", "#!/bin/sh\necho –l > logs/out.txt\n")
+	out, code = b.whynot(side{}, "cron", "--yes", "--json", "--", "./missing.sh")
+	var missing jsonAnswer
+	if err := json.Unmarshal([]byte(out), &missing); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if code != 3 || !strings.Contains(missing.Clue, "no folder `logs`") || len(missing.Causes) != 0 {
+		t.Errorf("expected an unproven clue: %s", out)
+	}
+	if odd := missing.OddCharacters; len(odd) != 1 || !strings.Contains(odd[0], "line 2 has a long dash") {
+		t.Errorf("expected a long dash warning: %s", out)
+	}
+
 	b.whynot(side{}, "record", "--", "true")
 	out, _ = b.whynot(side{}, "list", "--json")
 	var l []jsonRecording
@@ -166,6 +230,7 @@ func TestCompletionCommand(t *testing.T) {
 }
 
 func TestCompletionsParse(t *testing.T) {
+	needsUnix(t, "the shells these are for")
 	for _, sh := range []string{"bash", "zsh", "fish"} {
 		path, err := exec.LookPath(sh)
 		if err != nil {
@@ -182,8 +247,8 @@ func TestCompletionsParse(t *testing.T) {
 
 func TestFishOffersEveryOption(t *testing.T) {
 	for _, w := range []string{
-		`from cron ci ssh record" -s c -x -d "`, `from record env" -s o -r -d "`, `from summary" -l setup -r -d "`,
-		`from summary" -l exit -x -d "`, `from help" -f -a "` + commandWords + `"`,
+		`from cron ci ssh sudo record" -s c -x -d "`, `from record env" -s o -r -d "`, `from summary" -l setup -r -d "`,
+		`from summary" -l exit -x -d "`, `from cron ci ssh sudo explain diff list" -l json -d "`, `from help" -f -a "` + commandWords + `"`,
 	} {
 		if !strings.Contains(completions["fish"], w) {
 			t.Errorf("missing %s", w)
@@ -193,7 +258,7 @@ func TestFishOffersEveryOption(t *testing.T) {
 	if err != nil {
 		t.Skip("fish is not installed")
 	}
-	for line, want := range map[string]string{"whynot record -": "-c", "whynot env -": "-o", "whynot summary --": "--setup", "whynot help ": "explain"} {
+	for line, want := range map[string]string{"whynot record -": "-c", "whynot env -": "-o", "whynot summary --": "--setup", "whynot help ": "explain", "whynot diff --": "--json"} {
 		cmd := exec.Command(fish, "--no-config", "-c", completions["fish"]+"\ncomplete -C '"+line+"'")
 		cmd.Env = append(os.Environ(), "HOME="+t.TempDir())
 		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains("\n"+string(out), "\n"+want) {
@@ -204,12 +269,13 @@ func TestFishOffersEveryOption(t *testing.T) {
 
 // After -- comes the command, and its options are its own.
 func TestBashCompletionStopsAtTheCommand(t *testing.T) {
+	needsUnix(t, "bash")
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("bash is not installed")
 	}
 	for words, want := range map[string]string{
-		"whynot cron --": "--yes", "whynot cron --yes --l": "--list", "whynot cron -- ./job.sh --": "", "whynot record -- -": "",
+		"whynot cron --": "--yes", "whynot cron --yes --l": "--list", "whynot diff --j": "--json", "whynot cron -- ./job.sh --": "", "whynot record -- -": "",
 	} {
 		code := completions["bash"] + "\nCOMP_WORDS=(" + words + "); COMP_CWORD=$((${#COMP_WORDS[@]} - 1)); _whynot; echo \"${COMPREPLY[*]}\""
 		out, err := exec.Command(bash, "--norc", "-c", code).CombinedOutput()
@@ -227,6 +293,7 @@ func TestZshCompletionStopsAtTheCommand(t *testing.T) {
 	for words, want := range map[string]string{
 		"whynot cron --":              "--yes",
 		"whynot explain --":           "--yes",
+		"whynot diff --":              "--json",
 		"whynot cron -- ./job --":     "files\n",
 		"whynot record -- git add --": "files\n",
 	} {
@@ -354,5 +421,59 @@ func TestExplainMissingRecording(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestShowRecording(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	b.whynot(side{env: []string{"API_TOKEN=hunter2", "VISIBLE=ok"}}, "record", "--", "sh", "-c", `echo x >> count; echo "$API_TOKEN" >&2; echo final >&2; exit 7`)
+	list, _ := b.whynot(side{}, "list")
+	if len(strings.Fields(list)) == 0 {
+		t.Fatal("missing recording")
+	}
+	id := strings.Fields(list)[0]
+	out, code := b.whynot(side{}, "show", id)
+	for _, want := range []string{"Command:", "Exit code: 7", "final", "VISIBLE=ok", "API_TOKEN=(hidden)"} {
+		if code != 0 || !strings.Contains(out, want) || strings.Contains(out, "hunter2") {
+			t.Fatalf("want %q in exit %d: %s", want, code, out)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(b.dir, "count"))
+	if err != nil || string(data) != "x\n" {
+		t.Fatalf("command should only run once: %q %v", data, err)
+	}
+	for _, args := range [][]string{{"show"}, {"show", id, id}, {"show", "missing"}, {"show", "--json", id}} {
+		if out, code := b.whynot(side{}, args...); code != 2 || strings.Contains(out, "VISIBLE=ok") {
+			t.Errorf("%v exit %d: %s", args, code, out)
+		}
+	}
+}
+
+func TestShowSetupFile(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	if out, code := b.whynot(side{env: []string{"VISIBLE=yes", "API_TOKEN=hunter2"}}, "env", "-o", "setup.json"); code != 0 {
+		t.Fatalf("env: %s", out)
+	}
+	out, code := b.whynot(side{}, "show", "setup.json")
+	if code != 0 || !strings.Contains(out, "Setup only") || !strings.Contains(out, "VISIBLE=yes") || strings.Contains(out, "hunter2") || strings.Contains(out, "Exit code:") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+}
+
+func TestShowCleansImportedRecording(t *testing.T) {
+	t.Parallel()
+	b := newBox(t)
+	const esc = "\x1b[2J"
+	s := Snapshot{Version: 1, Host: esc + "machine", Place: esc + "cron", Stderr: esc + "last problem", Context: Context{Argv: []string{"faketool", esc + "argument"}, Cwd: esc + "here", Env: map[string]string{"API_TOKEN": "hunter2", "VISIBLE": esc + "printed"}}}
+	data, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.write("import.json", string(data))
+	out, code := b.whynot(side{}, "show", "import.json")
+	if code != 0 || strings.ContainsAny(out, "\x1b\r") || strings.Contains(out, "hunter2") || !strings.Contains(out, "API_TOKEN=(hidden)") || !strings.Contains(out, "last problem") {
+		t.Fatalf("exit %d: %q", code, out)
 	}
 }
