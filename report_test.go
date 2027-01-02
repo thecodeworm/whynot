@@ -868,3 +868,35 @@ func TestShortValuesLookAsTheyDo(t *testing.T) {
 		t.Errorf("exit %d, short values must print whole\n%s", code, out)
 	}
 }
+
+func TestLaunchdFix(t *testing.T) {
+	needsUnix(t, "launchd jobs and plist files")
+	got := fix(Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, "launchd", Context{}, "")
+	if !strings.Contains(got, "<key>EnvironmentVariables</key>") || !strings.Contains(got, "<key>REGION</key>") || !strings.Contains(got, "<string>eu</string>") {
+		t.Fatalf("unexpected launchd env fix: %s", got)
+	}
+	esc := fix(Factor{Kind: "env", Name: "QUERY", Good: ptr("a&b<c>d")}, "launchd", Context{}, "")
+	if !strings.Contains(esc, "<string>a&amp;b&lt;c&gt;d</string>") {
+		t.Fatalf("expected XML escaping in launchd fix: %s", esc)
+	}
+	sec := fix(Factor{Kind: "env", Name: "API_TOKEN", Good: ptr("supersecret"), Hidden: true}, "launchd", Context{}, "")
+	if strings.Contains(sec, "supersecret") {
+		t.Fatalf("secret leaked in launchd fix: %s", sec)
+	}
+	cwd := fix(Factor{Kind: "cwd", Good: ptr("/tmp/a&b")}, "launchd", Context{}, "")
+	if !strings.Contains(cwd, "<key>WorkingDirectory</key>") || !strings.Contains(cwd, "<string>/tmp/a&amp;b</string>") {
+		t.Fatalf("unexpected launchd cwd fix: %s", cwd)
+	}
+}
+
+func TestDetectPlaceLaunchd(t *testing.T) {
+	for _, env := range []map[string]string{
+		{},
+		{"XPC_SERVICE_NAME": "0"},
+		{"TERM_PROGRAM": "Apple_Terminal"},
+	} {
+		if got := detectPlace(env); got == "launchd" {
+			t.Fatalf("detectPlace(%v) = launchd, want non-launchd", env)
+		}
+	}
+}

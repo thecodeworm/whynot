@@ -222,6 +222,8 @@ func detectPlace(env map[string]string) string {
 		return "ssh"
 	case env["INVOCATION_ID"] != "" && !isTerminal(os.Stdin):
 		return "systemd"
+	case runtime.GOOS == "darwin" && !isTerminal(os.Stdin) && os.Getppid() == 1 && env["XPC_SERVICE_NAME"] != "" && env["XPC_SERVICE_NAME"] != "0":
+		return "launchd"
 	case isTerminal(os.Stdin):
 		return "terminal"
 	}
