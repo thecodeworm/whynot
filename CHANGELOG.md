@@ -57,6 +57,9 @@ a minor version may change how commands behave.
 ### Changed
 - whynot runs your command fewer times when two or more differences cause a failure
   together. It no longer tests the same mix of differences twice (by @Kukzze).
+- For a systemd service, the fix for a folder, umask, open-file limit or variable that
+  should not be set is now a line for the unit file. In GitHub Actions, the fix for a
+  folder is `working-directory:` (by @krishnapareekx, #33).
 
 ### Fixed
 - `diff` and `explain` show the part of a long value where the two sides differ, so

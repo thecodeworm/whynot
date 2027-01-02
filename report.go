@@ -451,8 +451,7 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 	case "env":
 		return envFix(f, place, value, lost, fixed)
 	case "cwd":
-		dir, note := shellValue(value)
-		s := "cd " + dir + " && ...   (before the command)" + note
+		s := cwdFix(f, place, value)
 		if typed, p, err := program(fixed); err == nil && fixed.Script == "" && filepath.Dir(p) == value {
 			// $0 only leads to the script if it was found, and a name such as
 			// ./job.sh is not found from another folder.
@@ -465,8 +464,17 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 		}
 		return s
 	case "umask":
+		if place == "systemd" {
+			return inService + "UMask=" + value
+		}
 		return "umask " + value + "   (before the command)"
 	case "nofile":
+		if place == "systemd" {
+			if value == "unlimited" {
+				value = "infinity"
+			}
+			return inService + "LimitNOFILE=" + value
+		}
 		return "ulimit -n " + value + "   (before the command)"
 	default:
 		if spec, ok := specByKind(f.Kind); ok {
@@ -491,6 +499,44 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 }
 
 var sharedFunction = regexp.MustCompile(`^BASH_FUNC_(.*)(?:%%|\(\))$`)
+
+// inService is where a line for systemd goes.
+const inService = "add to [Service]:\n       "
+
+// cwdFix says how to start in the folder where the command works.
+func cwdFix(f Factor, place, dir string) string {
+	quoted, note := shellValue(dir)
+	long := "" // the other notes are about shells
+	if note == tooLong {
+		dir, long = missing, note
+	}
+	switch place {
+	case "systemd":
+		// systemd takes the rest of the line as the path, so quotes would be a
+		// part of it. It drops a space at the end, and joins lines at a \.
+		if printable(dir) && strings.TrimRight(dir, ` \`) == dir {
+			return inService + "WorkingDirectory=" + strings.ReplaceAll(dir, "%", "%%") + long
+		}
+		return "a unit file cannot hold this folder, so go there near the top of the script:\n       cd " + quoted + note
+	case "github", "clean-ci":
+		if place == "clean-ci" && f.Bad != nil {
+			// The checkout is in another folder on the CI machine.
+			if rel, err := filepath.Rel(*f.Bad, dir); err == nil && filepath.IsLocal(rel) {
+				dir = rel
+			}
+		}
+		if utf8.ValidString(dir) {
+			return "add it to the step:\n       working-directory: " + yamlValue(dir) + long
+		}
+	}
+	return "cd " + quoted + " && ...   (before the command)" + note
+}
+
+// yamlValue writes a value for a workflow file. YAML reads "\n" and "\u202e" in
+// double quotes the way Go writes them. GitHub looks for ${{ in it too.
+func yamlValue(s string) string {
+	return strings.ReplaceAll(strconv.Quote(s), "${{", "${{ '${{' }}")
+}
 
 // envFix says how to set a variable where the command fails. People copy the
 // line, so it holds the exact value, or says that it does not.
@@ -526,6 +572,9 @@ func envFix(f Factor, place, value, lost string, fixed Context) string {
 		return "run it like this:  env -- " + shellQuote(f.Name+"=") + quoted + " your-command" + note
 	}
 	if f.Good == nil {
+		if place == "systemd" {
+			return inService + "UnsetEnvironment=" + f.Name
+		}
 		return "unset " + f.Name + "   (before the command)"
 	}
 	export := "export " + f.Name + "=" + quoted
@@ -603,16 +652,13 @@ func envFix(f Factor, place, value, lost string, fixed Context) string {
 		if !utf8.ValidString(value) {
 			return inScript("a workflow file cannot hold this value")
 		}
-		// YAML reads "\n" and "\u202e" in double quotes the way Go writes them.
-		// GitHub looks for ${{ in it too.
-		yaml := strings.ReplaceAll(strconv.Quote(value), "${{", "${{ '${{' }}")
-		return fmt.Sprintf("add it to the step's env:\n       %s: %s", f.Name, yaml) + long
+		return fmt.Sprintf("add it to the step's env:\n       %s: %s", f.Name, yamlValue(value)) + long
 	case "systemd":
 		if !utf8.ValidString(value) {
 			return inScript("a unit file cannot hold this value")
 		}
 		// systemd reads a single % as the start of a specifier.
-		return fmt.Sprintf("add to [Service]:\n       Environment=%s", strings.ReplaceAll(strconv.Quote(f.Name+"="+value), "%", "%%")) + long
+		return inService + "Environment=" + strings.ReplaceAll(strconv.Quote(f.Name+"="+value), "%", "%%") + long
 	}
 	return export + note
 }

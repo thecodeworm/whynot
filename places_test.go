@@ -73,7 +73,7 @@ func TestPlaces(t *testing.T) {
 			map[string]string{"repo/.git/HEAD": "", "repo/web/job.sh": "#!/bin/sh\ncat package.json\n", "repo/web/package.json": "{}"},
 			side{cwd: "repo/web"},
 			[]string{"ci", "--yes", "--", "@/repo/web/job.sh"}, 1,
-			[]string{"it runs in @/repo instead of @/repo/web"}},
+			[]string{"it runs in @/repo instead of @/repo/web", `working-directory: "web"`}},
 		{"ci: a tool that is only on this machine",
 			map[string]string{"tools/faketool": "#!/bin/sh\necho hi\n", "job.sh": "#!/bin/sh\nfaketool\n"},
 			side{env: []string{"PATH=@/tools:/usr/bin:/bin"}},
