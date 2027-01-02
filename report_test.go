@@ -348,6 +348,43 @@ func TestFixesForUnusualValues(t *testing.T) {
 	}
 }
 
+// The lines for systemd were checked with systemd-analyze verify, version 255.
+func TestFixesInTheFormatOfThePlace(t *testing.T) {
+	needsUnix(t, "systemd")
+	cwd := func(good string) Factor {
+		return Factor{Kind: "cwd", Name: "folder", Good: ptr(good), Bad: ptr("/srv")}
+	}
+	umask := Factor{Kind: "umask", Name: "umask", Good: ptr("077"), Bad: ptr("022")}
+	files := Factor{Kind: "nofile", Name: "open-file limit", Good: ptr("4096"), Bad: ptr("1024")}
+	noLimit := Factor{Kind: "nofile", Name: "open-file limit", Good: ptr("unlimited"), Bad: ptr("1024")}
+	unset := Factor{Kind: "env", Name: "DEBUG", Bad: ptr("1")}
+	for _, c := range []struct {
+		f           Factor
+		place, want string
+	}{
+		{cwd("/srv/app"), "systemd", "add to [Service]:\n       WorkingDirectory=/srv/app"},
+		{cwd("/srv/my app"), "systemd", "add to [Service]:\n       WorkingDirectory=/srv/my app"}, // quotes would be a part of the path
+		{cwd("/srv/50%"), "systemd", "add to [Service]:\n       WorkingDirectory=/srv/50%%"},
+		{cwd("/srv/app "), "systemd", "a unit file cannot hold this folder, so go there near the top of the script:\n       cd '/srv/app '"},
+		{cwd("/srv/a\nb"), "systemd", "a unit file cannot hold this folder, so go there near the top of the script:\n       cd \"$(printf '/srv/a\\nb')\""},
+		{cwd("/srv/my app"), "github", "add it to the step:\n       working-directory: \"/srv/my app\""},
+		{cwd("/srv/my app"), "clean-ci", "add it to the step:\n       working-directory: \"my app\""}, // the checkout is somewhere else there
+		{cwd("/srv/" + strings.Repeat("x", 3000)), "systemd", "add to [Service]:\n       WorkingDirectory=" + missing + tooLong},
+		{cwd("/srv/my app"), "cron", "cd '/srv/my app' && ...   (before the command)"},
+		{umask, "systemd", "add to [Service]:\n       UMask=077"},
+		{umask, "github", "umask 077   (before the command)"},
+		{files, "systemd", "add to [Service]:\n       LimitNOFILE=4096"},
+		{noLimit, "systemd", "add to [Service]:\n       LimitNOFILE=infinity"},
+		{files, "github", "ulimit -n 4096   (before the command)"},
+		{unset, "systemd", "add to [Service]:\n       UnsetEnvironment=DEBUG"},
+		{unset, "github", "unset DEBUG   (before the command)"},
+	} {
+		if got := fix(c.f, c.place, Context{}, ""); got != c.want {
+			t.Errorf("%s in %s:\n got %q\nwant %q", c.f.Name, c.place, got, c.want)
+		}
+	}
+}
+
 func TestPathCauses(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
