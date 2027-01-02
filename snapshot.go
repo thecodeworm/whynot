@@ -556,7 +556,9 @@ func openRegular(path string) (*os.File, error) {
 // openInput opens a file that someone named. It also takes what a shell passes
 // for <(command), which is a pipe that already has a writer.
 func openInput(path string) (*os.File, error) {
-	if strings.HasPrefix(path, "/dev/fd/") || strings.HasPrefix(path, "/proc/self/fd/") || path == "/dev/stdin" {
+	if strings.HasPrefix(path, "/dev/fd/") || strings.HasPrefix(path, "/proc/self/fd/") || path == "/dev/stdin" ||
+		// Without /dev/fd, as on FreeBSD, bash makes a named pipe for it instead.
+		strings.HasPrefix(filepath.Base(path), "sh-np.") {
 		return os.Open(path)
 	}
 	return openRegular(path)

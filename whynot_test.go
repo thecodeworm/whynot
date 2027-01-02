@@ -75,6 +75,14 @@ func needsUnix(t testing.TB, what string) {
 	}
 }
 
+// needsBinBash skips a test that names /bin/bash, which FreeBSD does not have.
+func needsBinBash(t testing.TB) {
+	t.Helper()
+	if _, err := os.Stat("/bin/bash"); err != nil {
+		t.Skip("needs /bin/bash")
+	}
+}
+
 func (b box) whynot(s side, args ...string) (string, int) {
 	b.t.Helper()
 	cmd := exec.Command("/bin/sh", append([]string{"-c", s.setup + "\nexec \"$0\" \"$@\"", self}, args...)...)
@@ -196,6 +204,7 @@ func TestTenFailures(t *testing.T) {
 			t.Parallel()
 			if strings.Contains(c.name, "run by sh") {
 				needsPlainSh(t)
+				needsBinBash(t)
 			}
 			b := newBox(t)
 			for n, body := range c.files {

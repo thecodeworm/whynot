@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -122,6 +123,12 @@ func copyErr(errTail *tail) (*os.File, func(), error) {
 	tee := exec.Command("/bin/sh", "-c", `trap "" PIPE; exec "$0" -i /dev/fd/3`, path)
 	tee.Stdin, tee.Stdout, tee.ExtraFiles = in, os.Stderr, []*os.File{copied}
 	tee.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // Ctrl-C must not stop it
+	if runtime.GOOS == "freebsd" {
+		// /dev/fd stops at 2 there unless fdescfs is mounted, so pass the copy
+		// as fd 2. tee's own complaints go with it, not to the user.
+		tee.Args[2] = `trap "" PIPE; exec "$0" -i /dev/stderr`
+		tee.Stderr, tee.ExtraFiles = copied, nil
+	}
 	if err := tee.Start(); err != nil {
 		w.Close()
 		r.Close()

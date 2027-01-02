@@ -33,6 +33,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 
 // A script must see the same $0 as without whynot.
 func TestScriptNameIsKept(t *testing.T) {
+	needsBinBash(t)
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is not installed; skipping test")
 	}

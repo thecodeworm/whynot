@@ -84,9 +84,12 @@ func cronContext(c Context, s system) (Context, []string) {
 // ciContext is a clean CI machine. Hosted runners have many tools installed,
 // so this is stricter than most of them.
 func ciContext(c Context) Context {
-	shell := "/bin/bash"
-	if !executable(shell) {
-		shell = "/bin/sh"
+	shell := "/bin/sh"
+	for _, bash := range []string{"/bin/bash", "/usr/local/bin/bash"} { // the second is FreeBSD's
+		if executable(bash) {
+			shell = bash
+			break
+		}
 	}
 	n := bare(c, shell, "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
 	n.Env["CI"], n.Env["GITHUB_ACTIONS"], n.Env["LANG"] = "true", "true", "C.UTF-8"
