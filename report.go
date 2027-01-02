@@ -206,7 +206,7 @@ func (p printer) setup(s Snapshot) {
 		limit = fmt.Sprint(c.NoFile)
 	}
 	rows := [][2]string{
-		{"folder", c.Cwd}, {"machine", s.OS + "/" + s.Arch}, {"user", fmt.Sprintf("uid %d", s.UID)}, {"time zone", c.zone()},
+		{"folder", c.Cwd}, {"machine", s.machine()}, {"user", fmt.Sprintf("uid %d", s.UID)}, {"time zone", c.zone()},
 		{"terminal", ttyText(c.TTY)}, {"umask", fmt.Sprintf("%03o", c.Umask)}, {"open files", limit},
 	}
 	for _, spec := range resourceSpecs {

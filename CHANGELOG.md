@@ -6,6 +6,9 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Added
+- Recordings keep the system's name and version, such as `Alpine Linux 3.23` or
+  `macOS 26.1`. `env`, `diff`, `--list`, `explain` and `summary` show it in the machine
+  line. It is listed when it differs, never named as a cause (#44).
 - `whynot show NAME` prints one saved recording without running its command (#115).
 - `whynot clean --older-than 7d` deletes only old recordings and keeps newer and
   damaged ones (by @anubrat1606, #77).

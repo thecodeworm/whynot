@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -51,6 +52,47 @@ func systemAt(goos, root string) system {
 		}
 	}
 	return s
+}
+
+// systemName is a short name for the system and its version, or "" if it cannot
+// be found. root is "" except in tests.
+func systemName(goos, root string) string {
+	switch goos {
+	case "linux":
+		s := system{root: root}
+		text := s.read("/etc/os-release")
+		if text == "" {
+			text = s.read("/usr/lib/os-release") // where it is when /etc has none
+		}
+		for _, l := range strings.Split(text, "\n") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "PRETTY_NAME="); ok {
+				return strings.Trim(v, `"'`)
+			}
+		}
+	case "darwin":
+		cmd := exec.Command("/usr/bin/sw_vers", "-productVersion")
+		cmd.Dir, cmd.Env = "/", []string{}
+		out, err := cmd.Output()
+		if v := strings.TrimSpace(string(out)); err == nil && v != "" {
+			return "macOS " + v
+		}
+	}
+	return ""
+}
+
+// machine is the kind of machine a recording is from, safe to print.
+func (s Snapshot) machine() string {
+	m := s.OS + "/" + s.Arch
+	if s.System != "" {
+		m += ", " + clean(s.System, 60)
+	}
+	return m
+}
+
+// otherSystem says if two recordings name different systems. An old recording
+// names none, which says nothing about whether they differ.
+func otherSystem(a, b Snapshot) bool {
+	return a.System != "" && b.System != "" && a.System != b.System
 }
 
 func (s system) is(id string) bool { return has(s.ids, id) }
