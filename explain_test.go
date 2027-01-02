@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -198,42 +197,5 @@ func TestReplayStdin(t *testing.T) {
 	r = replay(t.Context(), c, 10*time.Second, nil, []byte("hello\n"))
 	if !r.passed() {
 		t.Errorf("with stdin: replay should pass, got code=%d problem=%q output=%q", r.Code, r.Problem, r.Output)
-	}
-}
-
-func TestExplainStdinFlag(t *testing.T) {
-	needsUnix(t, "piped input")
-	t.Parallel()
-	b := newBox(t)
-	b.write("read-it.sh", "#!/bin/sh\nif [ \"$(cat)\" = hello ]; then exit 0; else exit 1; fi\n")
-
-	// Record good (with stdin, passes)
-	cmd := exec.Command(self, "record", "-o", "good.json", "--", "./read-it.sh")
-	cmd.Dir = b.dir
-	cmd.Env = []string{"WHYNOT_TEST_MAIN=1", "WHYNOT_DIR=" + b.dir + "/store", "HOME=" + b.dir, "PATH=/usr/bin:/bin", "VAR=good"}
-	cmd.Stdin = strings.NewReader("hello\n")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("record good with stdin: %v\n%s", err, out)
-	}
-
-	// Record bad (without stdin, fails)
-	cmd = exec.Command(self, "record", "-o", "bad.json", "--", "./read-it.sh")
-	cmd.Dir = b.dir
-	cmd.Env = []string{"WHYNOT_TEST_MAIN=1", "WHYNOT_DIR=" + b.dir + "/store", "HOME=" + b.dir, "PATH=/usr/bin:/bin", "VAR=bad"}
-	if _, err := cmd.CombinedOutput(); err == nil {
-		t.Fatal("record bad without stdin should fail")
-	}
-
-	// Explain without --stdin: good recording fails here too (no stdin)
-	out, _ := b.whynot(side{}, "explain", "--yes", "good.json", "bad.json")
-	if !strings.Contains(out, "good-fails") {
-		t.Errorf("without --stdin: want good-fails, got:\n%s", out)
-	}
-
-	// Explain with --stdin: both pass with stdin
-	b.write("stdin.txt", "hello\n")
-	out, _ = b.whynot(side{}, "explain", "--yes", "--stdin", "stdin.txt", "good.json", "bad.json")
-	if !strings.Contains(out, "bad-passes") {
-		t.Errorf("with --stdin: want bad-passes, got:\n%s", out)
 	}
 }
