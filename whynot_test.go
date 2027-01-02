@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -133,6 +134,40 @@ func needsPlainSh(t *testing.T) {
 	if err := exec.Command("sh", "-c", "cat <(echo hi)").Run(); err == nil {
 		t.Skip("sh here knows bash syntax")
 	}
+}
+
+func running(pid string) bool {
+	pid = strings.TrimSpace(pid)
+
+	if runtime.GOOS == "linux" {
+		data, err := os.ReadFile("/proc/" + pid + "/stat")
+		if err != nil {
+			return false
+		}
+
+		stat := strings.TrimSpace(string(data))
+		idx := strings.LastIndex(stat, ")")
+		if idx == -1 {
+			return false
+		}
+
+		fields := strings.Fields(stat[idx+1:])
+		if len(fields) == 0 {
+			return false
+		}
+
+		return fields[0] != "Z" && fields[0] != "X"
+	}
+
+	state, err := exec.Command(
+		"ps", "-o", "stat=", "-p", pid,
+	).Output()
+	if err != nil {
+		return false
+	}
+
+	s := strings.TrimSpace(string(state))
+	return s != "" && !strings.HasPrefix(s, "Z")
 }
 
 func TestTenFailures(t *testing.T) {
