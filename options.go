@@ -18,8 +18,8 @@ var (
 )
 
 // Programs that Macs have from BSD and Linux has from GNU.
-var twoKinds = strings.Fields("awk base64 cp cut date df du find grep head id install join ln ls mktemp mv ps " +
-	"readlink realpath rm sed seq sort split stat tail tar tee touch tr uniq wc xargs")
+var twoKinds = strings.Fields("awk base64 basename chmod chown comm cp cut date df du find grep head hostname id install join ln ls mkdir mktemp mv od paste ps " +
+	"readlink realpath rm script sed seq sort split stat tail tar tee touch tr uniq uptime wc xargs")
 
 // optionClue explains options that work on one machine and not on another.
 func optionClue(output string) string {

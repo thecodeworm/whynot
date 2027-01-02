@@ -26,6 +26,17 @@ func TestOptionClue(t *testing.T) {
 		"sh: read: line 0: illegal option -s":                                                                                             "`read`",
 		"the user chose an unknown option":                                                                                                "",
 		"cat: x: No such file or directory":                                                                                               "",
+		"chmod: illegal option -- -":                                                                                                      "Mac and Linux",
+		"chown: illegal option -- -":                                                                                                      "Mac and Linux",
+		"mkdir: illegal option -- -":                                                                                                      "Mac and Linux",
+		"comm: illegal option -- -":                                                                                                       "Mac and Linux",
+		"od: illegal option -- w":                                                                                                         "Mac and Linux",
+		"paste: illegal option -- z":                                                                                                      "Mac and Linux",
+		"basename: illegal option -- z":                                                                                                   "Mac and Linux",
+		"hostname: illegal option -- I":                                                                                                   "Mac and Linux",
+		"uptime: illegal option -- p":                                                                                                     "Mac and Linux",
+		"script: illegal option -- c":                                                                                                     "Mac and Linux",
+		"faketool: illegal option -- w":                                                                                                   "Check the spelling",
 	} {
 		if got := optionClue(output); (want == "") != (got == "") || !strings.Contains(got, want) {
 			t.Errorf("%q: got %q", output, got)
