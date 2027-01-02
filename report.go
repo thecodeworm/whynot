@@ -814,8 +814,10 @@ func (r Report) reportClue(recordedExit int, recordedErr string) string {
 	if f := newFailing(r.Failed, r.Failure.Code); r.Status == "bad-passes" { // it only failed when it was recorded
 		f.code = recordedExit
 		if c = textClue(recordedErr, f); c == "" {
-			if c = clue(recordedErr, f); c == "" {
-				c = localeWarningClue(recordedErr)
+			if c = fileClue(recordedErr, f); c == "" {
+				if c = clue(recordedErr, f); c == "" {
+					c = localeWarningClue(recordedErr)
+				}
 			}
 		}
 	} else if c = textClue(r.Failure.Output, f); c == "" {

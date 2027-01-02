@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -56,6 +57,23 @@ func TestClueFromTheRecordedError(t *testing.T) {
 	b.whynot(side{}, "record", "--", "./job")
 	out, code := b.whynot(side{}, "explain", "--yes")
 	if code != 3 || !strings.Contains(out, "still passes") || !strings.Contains(out, "A clue, not proven: `faketool`") {
+		t.Errorf("exit %d\n%s", code, out)
+	}
+}
+
+func TestClueFromRecordedMacPrivacyError(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS only")
+	}
+	t.Parallel()
+	b := newBox(t)
+	b.write("Documents/note.txt", "hi\n")
+	b.write("job", "#!/bin/sh\n[ -f ready ] && exit 0\necho \"ls: $HOME/Documents: Operation not permitted\" >&2\nexit 1\n")
+	b.whynot(side{env: []string{"MODE=cron"}}, "record", "--", "./job")
+	b.write("ready", "")
+	b.whynot(side{}, "record", "--", "./job")
+	out, code := b.whynot(side{}, "explain", "--yes")
+	if code != 3 || !strings.Contains(out, "still passes") || !strings.Contains(out, "A clue, not proven:") || !strings.Contains(out, "Full Disk Access") {
 		t.Errorf("exit %d\n%s", code, out)
 	}
 }
