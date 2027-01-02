@@ -33,6 +33,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 
 // A script must see the same $0 as without whynot.
 func TestScriptNameIsKept(t *testing.T) {
+	needsBinBash(t)
 	t.Parallel()
 	b := newBox(t)
 	b.write("s.sh", "#!/bin/sh\necho \"$0\"\n")

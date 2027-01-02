@@ -116,6 +116,7 @@ func TestPlaces(t *testing.T) {
 			t.Parallel()
 			if strings.Contains(c.files["job.sh"], "<(") {
 				needsPlainSh(t)
+				needsBinBash(t)
 			}
 			b := newBox(t)
 			for n, body := range c.files {
