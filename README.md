@@ -52,11 +52,20 @@ whynot cron -- ./backup.sh       # in cron
 whynot ci -- ./test.sh           # on a clean CI machine, like GitHub Actions
 whynot ssh -- ./check.sh         # over ssh, without a terminal
 whynot sudo -- ./check.sh        # with simulated sudo variables
+whynot systemd -- ./check.sh     # as a systemd service (Linux)
 ```
 
 These imitate each place on your own machine. Nothing connects anywhere. `cron` and
 `ssh` follow the system you run them on, because cron on Debian, Fedora, Alpine and
 a Mac does not start a job in the same way.
+
+`whynot systemd` imitates a system service whose unit sets only `User=` to your
+account (as root: a unit without `User=`). The service starts in `/`, with no
+terminal, umask 022, 1024 open files and few variables. whynot asks the running
+systemd for `PATH` and the locale. It does not read your unit files, so settings
+such as `Environment=`, `ProtectHome=` or `PAMName=` are not part of the test.
+It also cannot imitate that a service ignores `SIGPIPE`, or that its output goes
+to the journal. These values were measured with systemd 255 on Ubuntu 24.04.
 
 `whynot sudo` changes variables only. It keeps your folder and terminal and
 uses placeholders for `SUDO_*`. It assumes Debian 12 or Fedora 41 defaults
@@ -292,7 +301,7 @@ shell, the time zone, whether there is a terminal, umask, and the open-file limi
   session, as daemons do, keeps running after the test. On Linux whynot ends it, unless
   whynot was started by `exec` from a script with other programs in the background.
 - **Do everything on Windows.** `record`, `explain`, `env` and `diff` work there, also
-  for batch files. Install whynot with Go. `cron`, `ci`, `ssh` and `sudo` do not work yet.
+  for batch files. Install whynot with Go. `cron`, `ci`, `ssh`, `sudo` and `systemd` do not work yet.
   A test run has no terminal, so a difference in that is listed, not tested. Limits,
   file permissions, and the errors of `cmd` and PowerShell are not looked at. `-c`
   runs code with `cmd`, unless `SHELL` names another shell. A folder in `WHYNOT_DIR`
@@ -304,14 +313,14 @@ Each "Not explained" answer has its own next step: see
 ## In scripts
 
 Add `--yes` to skip the question and `--json` for output a program can read. In
-`--json`, `setup_notes` holds what whynot had to assume about cron, ssh or sudo here.
+`--json`, `setup_notes` holds what whynot had to assume about cron, ssh, sudo or systemd here.
 For `whynot cron --yes --json -- date +%F`, it also warns that cron treats
 `%` as a line break. BusyBox cron treats it literally.
 
 The `clue` string and `odd_characters` list give unproven hints, separate from
 `causes`. They are `""` and `[]` when there are no hints.
 
-| Exit code | `cron`, `ci`, `ssh`, `sudo` | `explain` |
+| Exit code | `cron`, `ci`, `ssh`, `sudo`, `systemd` | `explain` |
 | --- | --- | --- |
 | 0 | it works there | cause found |
 | 1 | it fails there | |

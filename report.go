@@ -447,6 +447,11 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 	if s := systemFix(f, place, value); s != "" {
 		return s
 	}
+	if place == "systemd" {
+		if s := unitFix(f, value, fixed); s != "" {
+			return s
+		}
+	}
 	switch f.Kind {
 	case "env":
 		return envFix(f, place, value, lost, fixed)
@@ -490,6 +495,42 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 	return ""
 }
 
+// unitFix suggests a line for a unit file, for what is not a variable. A shell
+// command such as cd or ulimit cannot go there.
+func unitFix(f Factor, value string, fixed Context) string {
+	const add = "add to [Service]:\n       "
+	switch f.Kind {
+	case "cwd":
+		// A \ at the end would join the next line to this one.
+		if !printable(value) || strings.TrimSpace(value) != value || strings.HasSuffix(value, `\`) || len(value) > longestCopy {
+			dir, note := shellValue(value)
+			return "a unit file cannot hold this folder, so set it near the top of the script:\n       cd " + dir + note
+		}
+		return add + "WorkingDirectory=" + strings.ReplaceAll(value, "%", "%%")
+	case "umask":
+		return add + "UMask=0" + value
+	case "nofile":
+		return add + "LimitNOFILE=" + unitLimit(value)
+	}
+	if spec, ok := specByKind(f.Kind); ok {
+		if l := spec.get(fixed.Limits); l != nil {
+			v := "infinity"
+			if !l.Unlimited {
+				v = strconv.FormatUint(l.Value, 10)
+			}
+			return add + "Limit" + strings.ToUpper(spec.kind) + "=" + v
+		}
+	}
+	return ""
+}
+
+func unitLimit(v string) string {
+	if v == "unlimited" {
+		return "infinity"
+	}
+	return v
+}
+
 var sharedFunction = regexp.MustCompile(`^BASH_FUNC_(.*)(?:%%|\(\))$`)
 
 // envFix says how to set a variable where the command fails. People copy the
@@ -524,6 +565,18 @@ func envFix(f Factor, place, value, lost string, fixed Context) string {
 			quoted = shellQuote(value)
 		}
 		return "run it like this:  env -- " + shellQuote(f.Name+"=") + quoted + " your-command" + note
+	}
+	if place == "systemd" {
+		switch {
+		case f.Name == "SHELL" && fixed.Script != "" && f.Good != nil:
+			// Environment= does not change which shell ExecStart= names.
+			return "name that shell in ExecStart=, or put the code in a script that starts with it on the #! line:\n       ExecStart=" +
+				clean(value, 300) + " -c '<your code>'"
+		case f.Good == nil:
+			return "add to [Service]:\n       UnsetEnvironment=" + f.Name
+		case secret:
+			return "put " + f.Name + "=<your value> in a file that only root can read, and add to [Service]:\n       EnvironmentFile=/path/to/that/file"
+		}
 	}
 	if f.Good == nil {
 		return "unset " + f.Name + "   (before the command)"

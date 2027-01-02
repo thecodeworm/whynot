@@ -1,4 +1,4 @@
-.Dd December 27, 2026
+.Dd January 2, 2027
 .Dt WHYNOT 1
 .Os
 .Sh NAME
@@ -6,11 +6,11 @@
 .Nd find out why a command works here but not there
 .Sh SYNOPSIS
 .Nm
-.Cm cron | ci | ssh | sudo
+.Cm cron | ci | ssh | sudo | systemd
 .Op Ar options
 .Fl - Ar command
 .Nm
-.Cm cron | ci | ssh | sudo
+.Cm cron | ci | ssh | sudo | systemd
 .Op Ar options
 .Fl c Ar code
 .Nm
@@ -63,7 +63,7 @@ before
 Fish reads those files at startup even in non-interactive shells.
 When multiple files set the same variable, no source is named.
 .Pp
-.Cm cron , ci , ssh , sudo
+.Cm cron , ci , ssh , sudo , systemd
 and
 .Cm explain
 run your command many times, often 20 to 50.
@@ -87,6 +87,18 @@ Keep the current folder and terminal.
 Local rules can differ. On macOS the default PATH is unknown and left unchanged.
 The command runs as your account and cannot test root permissions.
 Only use commands that do not elevate privileges.
+.It Cm systemd
+Check it as a systemd service would run it: the folder
+.Pa / ,
+few variables, a short
+.Ev PATH ,
+and no terminal.
+The unit sets only
+.Li User=
+to your account; as root, it has no
+.Li User= .
+Your unit files are not read.
+Linux only.
 .It Cm ssh
 Check it as
 .Ql ssh host command
