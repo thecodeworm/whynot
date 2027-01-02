@@ -5,8 +5,11 @@ a minor version may change how commands behave.
 
 ## Unreleased
 
+## 0.8.0 - 2027-01-03
+
 ### Added
-- `whynot show NAME` prints one saved recording without running its command (#115).
+- `whynot show NAME` prints one saved recording without running its command
+  (by @kaz004, #115).
 - `whynot clean --older-than 7d` deletes only old recordings and keeps newer and
   damaged ones (by @anubrat1606, #77).
 - When the log offers no clue, `whynot summary` explains exit 137 (SIGKILL)
@@ -33,7 +36,7 @@ a minor version may change how commands behave.
 - Startup file and line hints for Bun, Deno and conda environment folders that are
   missing from PATH (by @piyushkumarr16).
 - A clue that names the variable when a shell says it is not set, for bash,
-  dash, zsh and BusyBox messages (#102).
+  dash, zsh and BusyBox messages (by @cxi09l, #102).
 - A clue when a program may be damaged or built for another processor or
   operating system (by @SuNeK9).
 - Clues when a program cannot start because a shared library is missing, on
@@ -60,10 +63,15 @@ a minor version may change how commands behave.
 - For a systemd service, the fix for a folder, umask, open-file limit or variable that
   should not be set is now a line for the unit file. In GitHub Actions, the fix for a
   folder is `working-directory:` (by @krishnapareekx, #33).
+- `chmod`, `chown`, `mkdir`, `comm`, `od`, `paste`, `basename`, `hostname`, `uptime`
+  and `script` are now known to differ between Mac and Linux
+  (by @rahulagnihotri51, #111).
+- The clue that bash syntax ran under sh now covers more of sh's error messages
+  (by @jay23606, #95).
 
 ### Fixed
 - On FreeBSD, `record` saves error output again, `diff <(...)` works, and `ci`
-  finds bash in /usr/local/bin (#10).
+  finds bash in /usr/local/bin (by @riju-talk, #10).
 - `diff` and `explain` show the part of a long value where the two sides differ, so
   two values that differ only near the end no longer look the same (by @cxi09l, #96).
 - A long error line from your command, such as one that starts with a very long path,
@@ -79,15 +87,15 @@ a minor version may change how commands behave.
   terminal loads fish's files (by @kushagraks-io).
 - Recording and replay agree on exit 126 when a script interpreter path
   runs through a regular file or a symlink loop. A missing interpreter
-  still reports 127 (#161).
+  still reports 127 (by @sunxiuguo, #161).
 - `diff` and `--list` now show differences in host name, operating system
-  and processor (#98).
+  and processor (by @Sirwagya, #98).
 - `whynot cron --json` includes the warning about `%` in `setup_notes` when
   you pass a command directly. BusyBox cron has no such warning.
   Fixed by Muhammad Usama (@MUHAMMADUSAMA64874) in #100.
 - Shell values with octal escapes now round-trip when the escaped byte is
   followed by a digit (by @Aditya-ha11).
-- Shell values beginning with `=` are quoted safely for Zsh.
+- Shell values beginning with `=` are quoted safely for Zsh (by @Aditya-ha11).
 
 ## 0.7.0 - 2026-12-28
 
