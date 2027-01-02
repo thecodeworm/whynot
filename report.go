@@ -451,6 +451,12 @@ func fix(f Factor, place string, fixed Context, lost string) string {
 	case "env":
 		return envFix(f, place, value, lost, fixed)
 	case "cwd":
+		if place == "launchd" {
+			if !utf8.ValidString(value) {
+				return "set the folder in the job's .plist file with WorkingDirectory"
+			}
+			return fmt.Sprintf("add to the job's .plist file:\n    <key>WorkingDirectory</key>\n    <string>%s</string>", xmlEscape(value))
+		}
 		s := cwdFix(f, place, value)
 		if typed, p, err := program(fixed); err == nil && fixed.Script == "" && filepath.Dir(p) == value {
 			// $0 only leads to the script if it was found, and a name such as
@@ -659,6 +665,15 @@ func envFix(f Factor, place, value, lost string, fixed Context) string {
 		}
 		// systemd reads a single % as the start of a specifier.
 		return inService + "Environment=" + strings.ReplaceAll(strconv.Quote(f.Name+"="+value), "%", "%%") + long
+	case "launchd":
+		if !utf8.ValidString(value) {
+			return inScript("a plist file cannot hold this value")
+		}
+		val := xmlEscape(value)
+		if secret {
+			val = "&lt;your value&gt;"
+		}
+		return fmt.Sprintf("add to the job's .plist file:\n    <key>EnvironmentVariables</key>\n    <dict>\n        <key>%s</key>\n        <string>%s</string>\n    </dict>", xmlEscape(f.Name), val) + long
 	}
 	return export + note
 }
@@ -872,4 +887,8 @@ func commandHint(c Context) string {
 	}
 
 	return fmt.Sprintf("If `%s` is an alias or a function, only your own shell knows it. Give whynot the command that it stands for.", displayName)
+}
+
+func xmlEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
 }
