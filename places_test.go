@@ -114,7 +114,7 @@ func TestPlaces(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			if strings.Contains(c.files["job.sh"], "<(") {
+			if strings.Contains(c.files["job.sh"], "<(") || c.name == "ci -c: the shell of a step" {
 				needsPlainSh(t)
 				needsBinBash(t)
 			}

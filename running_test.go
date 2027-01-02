@@ -34,6 +34,9 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 // A script must see the same $0 as without whynot.
 func TestScriptNameIsKept(t *testing.T) {
 	needsBinBash(t)
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed; skipping test")
+	}
 	t.Parallel()
 	b := newBox(t)
 	b.write("s.sh", "#!/bin/sh\necho \"$0\"\n")
@@ -182,12 +185,6 @@ func TestRecordPassesSignalsOn(t *testing.T) {
 			t.Errorf("%v: exit %d, %q", s, code, out.String())
 		}
 	}
-}
-
-func running(pid string) bool {
-	state, _ := exec.Command("ps", "-o", "stat=", "-p", strings.TrimSpace(pid)).Output()
-	s := strings.TrimSpace(string(state))
-	return s != "" && !strings.HasPrefix(s, "Z")
 }
 
 // Closing the terminal must not leave a test run going.
