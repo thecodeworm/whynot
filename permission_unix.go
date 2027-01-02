@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +26,12 @@ var deniedPath = []*regexp.Regexp{
 var (
 	// Not "Permission denied (publickey)", which is about a login.
 	deniedLast = regexp.MustCompile(`^(.+?): Permission denied(?:$|[^ ]| [^(])`)
+	epermLast  = regexp.MustCompile(`^(.+?): Operation not permitted(?:$|[^ ]| [^(])`)
+	epermPath  = []*regexp.Regexp{
+		regexp.MustCompile(quotedPath + `: Operation not permitted`),
+		regexp.MustCompile(`(?:Operation not permitted: |EPERM: operation not permitted, \w+ )'([\pL\pN_./+@ -]+)'`),
+		regexp.MustCompile(`(?m)operation not permitted: ([\pL\pN_./+@ -]+)$`), // zsh
+	}
 	// What a program says it was doing. The last part of the text has it, or the
 	// name of the program does.
 	writes  = regexp.MustCompile(`(?i)\b(?:create|creating|touch|write|writing|overwrite)\b[^:]*$|(?:^|: )(?:touch|mkdir|tee): `)
@@ -78,6 +85,95 @@ func permissionClue(output, cwd string, code int) string {
 					return c
 				}
 			}
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		if c := macPrivacyClue(output, cwd); c != "" {
+			return c
+		}
+	}
+	return ""
+}
+
+// macPrivacyClue explains macOS TCC "Operation not permitted" errors for
+// protected user folders such as Documents, Desktop and Downloads.
+func macPrivacyClue(output, cwd string) string {
+	home, _ := os.UserHomeDir()
+	output = here(output)
+	check := func(path string) string {
+		folder := macProtectedFolder(path, cwd, home)
+		if folder == "" {
+			return ""
+		}
+		return fmt.Sprintf(
+			"macOS blocks background jobs from reading %s unless they have Full Disk Access. Check System Settings -> Privacy & Security -> Full Disk Access (giving cron access lets every cron job read all your files; moving the files out of %s avoids that).",
+			folder, folder,
+		)
+	}
+	for _, l := range strings.Split(output, "\n") {
+		if m := epermLast.FindStringSubmatch(l); m != nil {
+			if _, path := pathAtEnd(m[1]); path != "" {
+				if c := check(path); c != "" {
+					return c
+				}
+			}
+		}
+		for _, re := range epermPath {
+			if m := re.FindStringSubmatchIndex(l); m != nil {
+				if c := check(l[m[2]:m[3]]); c != "" {
+					return c
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func macProtectedFolder(name, cwd, home string) string {
+	if cwd == "" && !filepath.IsAbs(name) {
+		return ""
+	}
+	p := name
+	if !filepath.IsAbs(p) {
+		p = cwd + "/" + p // not Join, which would undo link/..
+	}
+	p = filepath.Clean(p)
+	var rel string
+	if home != "" {
+		if r, err := filepath.Rel(filepath.Clean(home), p); err == nil && r != "." && !strings.HasPrefix(r, "..") {
+			rel = r
+		}
+	}
+	if rel == "" {
+		// Also recognize /Users/<name>/<folder> when HOME differs (e.g. a
+		// recording from another account or a test with a custom HOME).
+		if rest, ok := strings.CutPrefix(p, "/Users/"); ok {
+			if _, after, ok := strings.Cut(rest, "/"); ok {
+				rel = after
+			}
+		}
+	}
+	if rel == "" {
+		return ""
+	}
+	for _, folder := range []string{
+		"Documents",
+		"Desktop",
+		"Downloads",
+		"Library/Mail",
+		"Library/Messages",
+		"Library/Safari",
+		"Library/Calendars",
+		"Library/Reminders",
+		"Library/Cookies",
+		"Library/HomeKit",
+		"Library/Mobile Documents",
+		"Library/Application Support/AddressBook",
+		"Library/Application Support/com.apple.TCC",
+		"Pictures/Photos Library.photoslibrary",
+	} {
+		if rel == folder || strings.HasPrefix(rel, folder+"/") {
+			return folder
 		}
 	}
 	return ""
