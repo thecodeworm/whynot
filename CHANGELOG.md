@@ -6,6 +6,7 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Added
+- Recognize macOS `launchd` jobs and emit `.plist` XML fixes for environment variables and working directory (by Abhay Gaur, #76).
 - `whynot show NAME` prints one saved recording without running its command (#115).
 - `whynot clean --older-than 7d` deletes only old recordings and keeps newer and
   damaged ones (by @anubrat1606, #77).
