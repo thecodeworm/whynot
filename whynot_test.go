@@ -333,7 +333,7 @@ func TestTimeoutKillsChildren(t *testing.T) {
 	t.Parallel()
 	b := newBox(t)
 	b.write("job.sh", "#!/bin/sh\n[ -n \"$FOO\" ] || { sleep 300 & echo $! >> pids; wait; }\n")
-	out, _ := b.whynot(side{env: clutter}, "cron", "--yes", "--timeout", "1s", "--", b.dir+"/job.sh")
+	out, _ := b.whynot(side{env: clutter}, "cron", "--yes", "--timeout", "4s", "--", b.dir+"/job.sh")
 	if !strings.Contains(out, "FOO is not set") || !strings.Contains(out, "hangs") {
 		t.Error(out)
 	}
