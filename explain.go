@@ -396,6 +396,7 @@ type experiment struct {
 	ctx      context.Context
 	timeout  time.Duration
 	input    []string
+	stdin    []byte
 	maxRuns  int
 	runs     int
 	stopped  string
@@ -414,7 +415,7 @@ func (e *experiment) run(c Context) Result {
 	if e.progress != nil {
 		e.progress(e.runs)
 	}
-	r := replay(e.ctx, c, e.timeout, e.input)
+	r := replay(e.ctx, c, e.timeout, e.input, e.stdin)
 	if e.ctx.Err() != nil {
 		e.stopped = "stopped"
 	}
@@ -431,6 +432,9 @@ func explain(e *experiment, good, bad Snapshot, host string, now map[string]stri
 		private := secretsOf(g.Env, b.Env)
 		for _, typed := range e.input {
 			private = append(private, strings.Split(typed, "\n")...)
+		}
+		if len(e.stdin) > 0 {
+			private = append(private, strings.Split(string(e.stdin), "\n")...)
 		}
 		rep.Failure.Output = hideText(rep.Failure.Output, private)
 		if e.stopped != "" {

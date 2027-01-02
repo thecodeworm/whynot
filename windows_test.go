@@ -296,7 +296,7 @@ func TestNothingIsLeftBehindOnWindows(t *testing.T) {
 	t.Parallel()
 	b := windowsBox(t, "job.exe")
 	c := Context{Argv: []string{`.\job.exe`, "leave"}, Cwd: b.dir, Env: map[string]string{"PATH": system32}}
-	if r := replay(t.Context(), c, 20*time.Second, nil); !r.passed() {
+	if r := replay(t.Context(), c, 20*time.Second, nil, nil); !r.passed() {
 		t.Errorf("%+v", r)
 	}
 	b.allEnded(2)
@@ -465,11 +465,11 @@ func TestSystemRootIsNotPutBack(t *testing.T) {
 	t.Parallel()
 	b := windowsBox(t, "job.exe")
 	c := Context{Argv: []string{`.\job.exe`, "value", "SystemRoot"}, Cwd: b.dir, Env: map[string]string{"PATH": system32}}
-	if r := replay(t.Context(), c, 20*time.Second, nil); r.Output != "\"\" true\n" {
+	if r := replay(t.Context(), c, 20*time.Second, nil, nil); r.Output != "\"\" true\n" {
 		t.Errorf("without it: %+v", r)
 	}
 	c.Env["SYSTEMROOT"] = `C:\elsewhere`
-	if r := replay(t.Context(), c, 20*time.Second, nil); r.Output != "\"C:\\\\elsewhere\" true\n" {
+	if r := replay(t.Context(), c, 20*time.Second, nil, nil); r.Output != "\"C:\\\\elsewhere\" true\n" {
 		t.Errorf("with another one: %+v", r)
 	}
 }

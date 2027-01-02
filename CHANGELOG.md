@@ -6,6 +6,10 @@ a minor version may change how commands behave.
 ## Unreleased
 
 ### Added
+- `whynot explain --stdin FILE` feeds the contents of FILE as piped input to each
+  test run, so commands that read standard input can be explained. Save the input
+  yourself (for example, `echo hi > data.txt`) and pass it with `--stdin`;
+  whynot stores nothing extra.
 - `whynot show NAME` prints one saved recording without running its command (#115).
 - `whynot clean --older-than 7d` deletes only old recordings and keeps newer and
   damaged ones (by @anubrat1606, #77).

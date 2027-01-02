@@ -230,6 +230,7 @@ const runOptions = `
   --list           only list the differences, run nothing
   --json           print the answer as JSON
   --input TEXT     type this when the command asks a question (repeatable)
+  --stdin FILE     feed this file as piped input to test runs
   --timeout 30s    stop each run after this long
                    (normally 3 times the recorded run, and at least 10s)
   --max-runs 100   give up after this many runs`
@@ -384,6 +385,7 @@ type explainFlags struct {
 	timeout   time.Duration
 	maxRuns   int
 	input     []string
+	stdin     []byte // piped input from --stdin, replayed into test runs
 	cut       *cronCut
 	about     []string // what to say about how the failing setup was made
 }
@@ -395,6 +397,14 @@ func (x *explainFlags) add(fs *flag.FlagSet) {
 	fs.DurationVar(&x.timeout, "timeout", 0, "")
 	fs.IntVar(&x.maxRuns, "max-runs", 100, "")
 	fs.Func("input", "", func(s string) error { x.input = append(x.input, s); return nil })
+	fs.Func("stdin", "", func(s string) error {
+		b, err := os.ReadFile(s)
+		if err != nil {
+			return err
+		}
+		x.stdin = b
+		return nil
+	})
 }
 
 func sameCommand(a, b Context) bool {
@@ -599,7 +609,7 @@ func investigate(good, bad Snapshot, x explainFlags) int {
 		case <-ctx.Done():
 		}
 	}()
-	e := &experiment{ctx: ctx, timeout: x.timeout, maxRuns: x.maxRuns, input: x.input}
+	e := &experiment{ctx: ctx, timeout: x.timeout, maxRuns: x.maxRuns, input: x.input, stdin: x.stdin}
 	if isTerminal(os.Stderr) && os.Getenv("TERM") != "dumb" && readsEscapes(os.Stderr) {
 		e.progress = func(n int) { fmt.Fprintf(os.Stderr, "\rtest run %d...", n) }
 	}
