@@ -28,6 +28,9 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 
 // A script must see the same $0 as without whynot.
 func TestScriptNameIsKept(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed; skipping test")
+	}
 	t.Parallel()
 	b := newBox(t)
 	b.write("s.sh", "#!/bin/sh\necho \"$0\"\n")
@@ -150,7 +153,35 @@ func TestSignalsWithATerminal(t *testing.T) {
 }
 
 func running(pid string) bool {
-	state, _ := exec.Command("ps", "-o", "stat=", "-p", strings.TrimSpace(pid)).Output()
+	pid = strings.TrimSpace(pid)
+
+	if runtime.GOOS == "linux" {
+		data, err := os.ReadFile("/proc/" + pid + "/stat")
+		if err != nil {
+			return false
+		}
+
+		stat := strings.TrimSpace(string(data))
+		idx := strings.LastIndex(stat, ")")
+		if idx == -1 {
+			return false
+		}
+
+		fields := strings.Fields(stat[idx+1:])
+		if len(fields) == 0 {
+			return false
+		}
+
+		return fields[0] != "Z" && fields[0] != "X"
+	}
+
+	state, err := exec.Command(
+		"ps", "-o", "stat=", "-p", pid,
+	).Output()
+	if err != nil {
+		return false
+	}
+
 	s := strings.TrimSpace(string(state))
 	return s != "" && !strings.HasPrefix(s, "Z")
 }
