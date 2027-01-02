@@ -267,8 +267,8 @@ func setupDiff(there, here Snapshot, output string) string {
 		}
 	}
 
-	if there.OS != here.OS || there.Arch != here.Arch {
-		row("machine", there.OS+"/"+there.Arch, here.OS+"/"+here.Arch, "")
+	if there.OS != here.OS || there.Arch != here.Arch || otherSystem(there, here) {
+		row("machine", there.machine(), here.machine(), "")
 	}
 	if gz, bz := g.zone(), b.zone(); gz != "" && bz != "" && gz != bz {
 		row("time zone", gz, bz, "")

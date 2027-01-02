@@ -284,8 +284,8 @@ func compare(good, bad Snapshot, host string, now map[string]string, raw bool) (
 		}
 	}
 
-	if differentHost || good.Arch != bad.Arch {
-		untested = append(untested, fmt.Sprintf("machine: %s (%s/%s) vs %s (%s/%s)", good.Host, good.OS, good.Arch, bad.Host, bad.OS, bad.Arch))
+	if differentHost || good.Arch != bad.Arch || otherSystem(good, bad) {
+		untested = append(untested, fmt.Sprintf("machine: %s (%s) vs %s (%s)", good.Host, good.machine(), bad.Host, bad.machine()))
 	}
 	if !adjustForHost {
 		if good.UID != bad.UID {

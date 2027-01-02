@@ -719,6 +719,7 @@ func cmdShow(args []string) int {
 	command := hideSecrets(s.Context.command(), s.Context.Env)
 	s.Host = hideSecrets(s.Host, s.Context.Env)
 	s.Place = hideSecrets(s.Place, s.Context.Env)
+	s.System = hideSecrets(s.System, s.Context.Env)
 	// A recording may already have hidden names, or come from an unredacted file.
 	hidden := s.Redacted
 	s.redact()

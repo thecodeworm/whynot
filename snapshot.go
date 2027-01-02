@@ -51,6 +51,7 @@ type Snapshot struct {
 	Host       string    `json:"host"`
 	OS         string    `json:"os"`
 	Arch       string    `json:"arch"`
+	System     string    `json:"system,omitempty"` // name and version, such as "macOS 26.1"; "" if not known
 	UID        int       `json:"uid"`
 	Groups     []int     `json:"groups,omitempty"`
 	Program    string    `json:"program,omitempty"`
@@ -197,7 +198,8 @@ func capture(argv []string, script string) (Snapshot, error) {
 			Zone: systemZone(),
 		},
 		Place: detectPlace(env), Host: host, OS: runtime.GOOS, Arch: runtime.GOARCH,
-		UID: os.Getuid(), Groups: groups,
+		System: systemName(runtime.GOOS, ""),
+		UID:    os.Getuid(), Groups: groups,
 	}
 	if len(argv) > 0 || script != "" {
 		s.Program, _ = resolve(s.Context)

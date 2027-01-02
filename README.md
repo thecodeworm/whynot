@@ -114,7 +114,9 @@ whynot diff ci.json              # here
 ```
 
 Both `diff` and `--list` show a `machine` line when the host name, operating
-system or processor differs.
+system, its version or the processor differs. It names the system, such as
+`Alpine Linux 3.23` or `macOS 26.1`. whynot cannot switch it, so it is never
+named as a cause. A recording without a system name does not count as different.
 
 Use `whynot diff --json ci.json` for a script, or `whynot diff --json first.json second.json`
 to compare two saved setups. Each item in `differences` gives `kind`, `name`, `first`
