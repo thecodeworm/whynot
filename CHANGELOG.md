@@ -59,6 +59,8 @@ a minor version may change how commands behave.
   together. It no longer tests the same mix of differences twice (by @Kukzze).
 
 ### Fixed
+- On FreeBSD, `record` saves error output again, `diff <(...)` works, and `ci`
+  finds bash in /usr/local/bin (#10).
 - `diff` and `explain` show the part of a long value where the two sides differ, so
   two values that differ only near the end no longer look the same (by @cxi09l, #96).
 - A long error line from your command, such as one that starts with a very long path,

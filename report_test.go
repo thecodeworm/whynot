@@ -415,10 +415,7 @@ func TestSameSetupIsTried(t *testing.T) {
 	}
 	b := newBox(t)
 	b.write(".git/HEAD", "")
-	shell := "/bin/bash"
-	if !executable(shell) {
-		shell = "/bin/sh"
-	}
+	shell := ciContext(Context{Cwd: b.dir}).Env["SHELL"]
 	ci := side{setup: "umask 022", env: []string{"CI=true", "GITHUB_ACTIONS=true", "LANG=C.UTF-8", "SHELL=" + shell,
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}}
 	if out, code := b.whynot(ci, "ci", "--yes", "--", "true"); code != 0 || !strings.Contains(out, "It works there too: that setup is the same as this one (1 test run)") {
