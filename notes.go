@@ -282,17 +282,40 @@ func addsFolder(lines []string, dir, home string) int {
 	return 0
 }
 
+var plainStartupPath = regexp.MustCompile(`^[A-Za-z0-9_./ -]+$`)
+
 // whereSet finds the line in a startup file that a cause comes from. It says
 // nothing when that is not clear, and only ever returns the place, never the
 // text, which could hold a secret.
 func whereSet(f Factor, good Context) string {
 	home := good.Env["HOME"]
-	if z := good.Env["ZDOTDIR"]; home == "" || (z != "" && z != home) {
+	if home == "" {
 		return ""
 	}
+	shell := good.Env["SHELL"]
+	zdotdir := good.Env["ZDOTDIR"]
+	if filepath.Base(shell) == "zsh" && zdotdir != "" && (!filepath.IsAbs(zdotdir) || !plainStartupPath.MatchString(zdotdir)) {
+		return ""
+	}
+	var paths []string
+	for _, name := range startupFiles(shell, home) {
+		dir := home
+		if filepath.Base(shell) == "zsh" && zdotdir != "" {
+			if name == ".zshenv" {
+				// ZDOTDIR may be inherited or set in ~/.zshenv.
+				paths = append(paths, filepath.Join(home, name))
+				if filepath.Clean(zdotdir) != filepath.Clean(home) {
+					paths = append(paths, filepath.Join(zdotdir, name))
+				}
+				continue
+			}
+			dir = zdotdir
+		}
+		paths = append(paths, filepath.Join(dir, name))
+	}
 	found := ""
-	for _, name := range startupFiles(good.Env["SHELL"], home) {
-		lines := startupLines(filepath.Join(home, name))
+	for _, path := range paths {
+		lines := startupLines(path)
 		line := 0
 		if f.Name == "PATH" {
 			for _, d := range f.Add {
@@ -310,7 +333,14 @@ func whereSet(f Factor, good Context) string {
 		case line < 0 || (line > 0 && found != "" && f.Name != "PATH"):
 			return "" // two files set it, or one that has another value
 		case line > 0 && found == "":
-			found = fmt.Sprintf("~/%s line %d", name, line)
+			shown := filepath.ToSlash(path)
+			if rel, err := filepath.Rel(home, path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				shown = "~/" + filepath.ToSlash(rel)
+			}
+			if !plainStartupPath.MatchString(strings.TrimPrefix(shown, "~/")) || isSecret("", shown) {
+				return ""
+			}
+			found = fmt.Sprintf("%s line %d", shown, line)
 		}
 	}
 	return found

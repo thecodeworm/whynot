@@ -349,6 +349,40 @@ func TestWhereVariablesComeFrom(t *testing.T) {
 	}
 }
 
+func TestZdotdirStartupSources(t *testing.T) {
+	needsUnix(t, "Unix shell paths")
+	for _, c := range []struct {
+		name, shell, dir, file, want string
+	}{
+		{"zsh home folder", "/bin/zsh", "z", "z/.zshrc", "~/z/.zshrc line 1"},
+		{"zsh home zshenv", "/bin/zsh", "z", ".zshenv", "~/.zshenv line 1"},
+		{"zsh directory zshenv", "/bin/zsh", "z", "z/.zshenv", "~/z/.zshenv line 1"},
+		{"bash ignores ZDOTDIR", "/bin/bash", "z", ".bashrc", "~/.bashrc line 1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBox(t)
+			b.write(c.file, "export REGION=eu\n")
+			good := Context{Env: map[string]string{"HOME": b.dir, "SHELL": c.shell, "ZDOTDIR": filepath.Join(b.dir, c.dir)}}
+			if got := whereSet(Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}, good); got != c.want {
+				t.Errorf("whereSet = %q, want %q", got, c.want)
+			}
+		})
+	}
+	home := newBox(t)
+	outside := newBox(t)
+	outside.write(".zshrc", "export REGION=eu\n")
+	good := Context{Env: map[string]string{"HOME": home.dir, "SHELL": "/bin/zsh", "ZDOTDIR": outside.dir}}
+	f := Factor{Kind: "env", Name: "REGION", Good: ptr("eu")}
+	if got, want := whereSet(f, good), filepath.Join(outside.dir, ".zshrc")+" line 1"; got != want {
+		t.Errorf("whereSet = %q, want %q", got, want)
+	}
+	home.write("bad\nfolder/.zshrc", "export REGION=eu\n")
+	good.Env["ZDOTDIR"] = filepath.Join(home.dir, "bad\nfolder")
+	if got := whereSet(f, good); got != "" {
+		t.Error("whereSet returned a path with a control character")
+	}
+}
+
 func TestFishStartupSources(t *testing.T) {
 	needsUnix(t, "paths with forward slashes")
 	const config = ".config/fish/config.fish"
